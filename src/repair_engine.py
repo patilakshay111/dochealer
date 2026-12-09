@@ -86,7 +86,25 @@ class RepairEngine:
             except Exception:
                 pass
         response = self.client.chat.completions.create(**kwargs)
-        return response.choices[0].message.content or ""
+        log.debug("LLM raw response: type=%s repr=%.200s", type(response).__name__, repr(response))
+        if isinstance(response, str):
+            return response
+        choices = getattr(response, "choices", None) or []
+        if not choices:
+            return ""
+        msg = getattr(choices[0], "message", None)
+        content = getattr(msg, "content", None) if msg is not None else None
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            parts = []
+            for p in content:
+                if isinstance(p, dict):
+                    parts.append(str(p.get("text", "")))
+                else:
+                    parts.append(str(getattr(p, "text", "")))
+            return "".join(parts)
+        return ""
 
     def check_staleness(self, old_code: str, new_code: str, doc_section: DocSection) -> StalenessCheck:
         # Ask the LLM whether the doc section is still accurate given the code change
