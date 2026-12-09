@@ -11,7 +11,7 @@
 
 **DocHealer keeps docs fresh on every PR.** It maps docs to code, detects meaningful diffs, asks an LLM if each section went stale, rewrites only the stale parts, validates with a second pass, then opens a fix PR, comments the report, and auto-merges pure high-confidence batches once CI is green.
 
-> Short description (Marketplace): **DocHealer — self-healing docs for code changes. Stale-section detection, targeted LLM fixes, fix PRs, PR comments, CI-gated auto-merge.**
+> Short description (Marketplace, 80 chars): **Keeps docs fresh: detects stale sections, opens fix PRs, auto-merges when green.**
 
 ## What It Does
 
@@ -185,8 +185,8 @@ git push origin v0.2
 gh release create v0.2 --title "DocHealer v0.2" --notes "Self-healing docs: stale detection, fix PRs, PR comments, CI-gated auto-merge. See README."
 ```
 4. Open the release page → check **Publish this Action to the Marketplace** → Category: **Utilities** (secondary: Code review) → Publish
-5. Marketplace short description to paste:
-> **DocHealer — self-healing docs for code changes. Stale-section detection, targeted LLM fixes, fix PRs, PR comments, CI-gated auto-merge.**
+5. Marketplace short description to paste (80/125 chars):
+> **Keeps docs fresh: detects stale sections, opens fix PRs, auto-merges when green.**
 
 Users install with:
 
