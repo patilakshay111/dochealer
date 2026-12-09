@@ -16,13 +16,35 @@ fi
 if [ -n "$INPUT_AUTO_MERGE_HIGH_CONFIDENCE" ]; then
   export AUTO_MERGE_HIGH_CONFIDENCE="$INPUT_AUTO_MERGE_HIGH_CONFIDENCE"
 fi
-# INPUT_REPO_PATH / INPUT_DOCS_PATH are optional overrides
-REPO_ARG="."
-DOCS_ARG="docs"
-if [ -n "$INPUT_REPO_PATH" ]; then
-  REPO_ARG="$INPUT_REPO_PATH"
+
+# Docker actions: user repo is at $GITHUB_WORKSPACE, action code is where this script lives
+ACTION_DIR="$(cd "$(dirname "$0")" && pwd)"
+WORKSPACE="${GITHUB_WORKSPACE:-}"
+if [ -n "$WORKSPACE" ] && [ -d "$WORKSPACE" ]; then
+  DEFAULT_REPO="$WORKSPACE"
+else
+  DEFAULT_REPO="."
 fi
-if [ -n "$INPUT_DOCS_PATH" ]; then
-  DOCS_ARG="$INPUT_DOCS_PATH"
+
+REPO_ARG="${INPUT_REPO_PATH:-$DEFAULT_REPO}"
+DOCS_ARG="${INPUT_DOCS_PATH:-docs}"
+# INPUT paths may be relative to the workspace
+case "$REPO_ARG" in
+  "."|"./") REPO_ARG="$DEFAULT_REPO" ;;
+esac
+
+EXTRA_ARGS=""
+if [ "${INPUT_CREATE_PR:-true}" = "true" ]; then
+  EXTRA_ARGS="$EXTRA_ARGS --create-pr"
 fi
-exec python main.py --repo "$REPO_ARG" --docs "$DOCS_ARG" --apply --json-out /tmp/heal-summary.json
+if [ "${INPUT_COMMENT_ON_PR:-true}" = "true" ]; then
+  EXTRA_ARGS="$EXTRA_ARGS --comment-on-pr"
+fi
+if [ -n "$INPUT_PR_BASE" ]; then
+  EXTRA_ARGS="$EXTRA_ARGS --pr-base $INPUT_PR_BASE"
+fi
+if [ -n "$INPUT_PR_BRANCH" ]; then
+  EXTRA_ARGS="$EXTRA_ARGS --pr-branch $INPUT_PR_BRANCH"
+fi
+# shellcheck disable=SC2086
+exec python "$ACTION_DIR/main.py" --repo "$REPO_ARG" --docs "$DOCS_ARG" --apply --json-out /tmp/heal-summary.json $EXTRA_ARGS

@@ -27,6 +27,22 @@ inputs:
     description: 'Path to docs relative to checkout (default: docs)'
     required: false
     default: 'docs'
+  create_pr:
+    description: 'Commit fixes to a branch and open/update a fix PR (true/false)'
+    required: false
+    default: 'true'
+  comment_on_pr:
+    description: 'Post summary comment on the triggering PR when no fix PR is created (true/false)'
+    required: false
+    default: 'true'
+  pr_base:
+    description: 'Base branch for the fix PR (default: PR base or main)'
+    required: false
+    default: ''
+  pr_branch:
+    description: 'Head branch for the fix PR (default: docs/auto-fix-<sha>)'
+    required: false
+    default: ''
 outputs:
   stale_sections_found:
     description: 'Number of stale doc sections detected'
@@ -34,6 +50,10 @@ outputs:
     description: 'Number of auto-generated doc corrections'
   pr_created:
     description: 'Whether a fix PR was created (true/false)'
+  pr_number:
+    description: 'Fix PR number (if created)'
+  pr_url:
+    description: 'Fix PR URL (if created)'
 runs:
   using: 'docker'
   image: 'Dockerfile'

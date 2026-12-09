@@ -16,6 +16,14 @@ from doc_parser import DocParser, DocSection
 from link_graph import LinkGraph
 from change_detector import ChangeDetector, CodeChange
 from repair_engine import RepairEngine, Correction
+from pr_manager import (
+    get_github_context,
+    resolve_diff_refs,
+    build_summary_body,
+    create_branch_commit_push,
+    create_or_update_fix_pr,
+    post_comment_on_pr,
+)
 
 
 def resolve_docs_path(repo_path: str, docs_path: str) -> str:
@@ -145,7 +153,8 @@ def apply_corrections(repo_path: str, docs_path: str, corrections: List[Correcti
     return updated
 
 
-def write_github_outputs(corrections: List[Correction], flags: List[Correction], pr_created: bool) -> None:
+def write_github_outputs(corrections: List[Correction], flags: List[Correction], pr_created: bool,
+                         pr_number: Optional[int] = None, pr_url: Optional[str] = None) -> None:
     # Expose action.yml outputs via $GITHUB_OUTPUT
     output_file = os.getenv("GITHUB_OUTPUT")
     if not output_file:
@@ -155,6 +164,11 @@ def write_github_outputs(corrections: List[Correction], flags: List[Correction],
             f.write(f"stale_sections_found={len(corrections) + len(flags)}\n")
             f.write(f"corrections_generated={len(corrections)}\n")
             f.write(f"pr_created={'true' if pr_created else 'false'}\n")
+            if pr_number is not None:
+                f.write(f"pr_number={pr_number}\n")
+            if pr_url:
+                # GITHUB_OUTPUT multiline-safe (URL has no newlines)
+                f.write(f"pr_url={pr_url}\n")
     except Exception as e:
         print(f"    WARNING: could not write GITHUB_OUTPUT: {e}")
 
@@ -196,6 +210,12 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--persist-dir", default=os.getenv("CHROMA_PERSIST_DIR", ".chroma"))
     p.add_argument("--apply", action="store_true", help="Write auto-fix corrections to docs files")
     p.add_argument("--json-out", default="", help="Write results summary JSON to this file")
+    p.add_argument("--create-pr", action="store_true", help="Commit applied fixes to a branch and open/update a fix PR")
+    p.add_argument("--comment-on-pr", action="store_true", help="Post summary comment on the current PR (detect-only mode)")
+    p.add_argument("--pr-base", default=os.getenv("PR_BASE", ""), help="Base branch for fix PR (default: current base or main)")
+    p.add_argument("--pr-branch", default=os.getenv("PR_BRANCH", ""), help="Head branch for fix PR (default: auto-generated)")
+    p.add_argument("--pr-title", default=os.getenv("PR_TITLE", "docs: auto-heal stale documentation"))
+    p.add_argument("--pr-draft", action="store_true", help="Open fix PR as draft")
     return p.parse_args()
 
 
@@ -207,22 +227,83 @@ if __name__ == "__main__":
         # Still allow parse/link/detect smoke runs; LLM step will be skipped
         print("WARNING: OPENAI_API_KEY not set. LLM repair step will be skipped.")
 
+    # In CI, prefer PR-aware diff refs when they exist
+    base_ref, target_ref = args.base, args.target
+    try:
+        auto_base, auto_target = resolve_diff_refs(args.repo, args.base, args.target)
+        if auto_base != args.base or auto_target != args.target:
+            print(f"Using CI diff refs: base={auto_base} target={auto_target}")
+        base_ref, target_ref = auto_base, auto_target
+    except Exception as e:
+        print(f"WARNING: diff-ref auto-detect failed, using --base/--target: {e}")
+
     results = run_pipeline(
         repo_path=args.repo,
         docs_path=args.docs,
-        base_ref=args.base,
-        target_ref=args.target,
+        base_ref=base_ref,
+        target_ref=target_ref,
         persist_dir=args.persist_dir,
     )
     print_results(results)
 
     pr_created = False
+    pr_number: Optional[int] = None
+    pr_url: Optional[str] = None
+    updated: List[str] = []
+    ctx = get_github_context()
+
     if args.apply and results["corrections"]:
         updated = apply_corrections(args.repo, args.docs, results["corrections"])
         print(f"\nApplied {len(updated)} file updates: {updated}")
         notify_slack(f"Self-healing docs: applied {len(updated)} corrections ({len(results['corrections'])} auto-fix, {len(results.get('flags', []))} need review).")
 
-    write_github_outputs(results["corrections"], results.get("flags", []), pr_created)
+    # Fix-PR flow: commit pushed files and open/update a PR
+    if args.create_pr and updated:
+        repository = ctx.get("repository") or os.getenv("INPUT_REPOSITORY", "")
+        token = GITHUB_TOKEN
+        if not repository:
+            print("WARNING: --create-pr skipped: GITHUB_REPOSITORY not set.")
+        elif not token:
+            print("WARNING: --create-pr skipped: GITHUB_TOKEN not set (committed locally only).")
+        else:
+            base_branch = args.pr_base or ctx.get("base_ref") or "main"
+            short_sha = (ctx.get("sha") or "local")[:7]
+            head_branch = args.pr_branch or f"docs/auto-fix-{short_sha}"
+            ok, msg = create_branch_commit_push(
+                args.repo, head_branch, updated,
+                f"{args.pr_title} ({len(updated)} files)", token, repository,
+            )
+            print(f"Git publish: {msg} (branch={head_branch})")
+            if ok or "nothing to commit" not in msg:
+                try:
+                    body = build_summary_body(results, updated_files=updated)
+                    pr_number, pr_url, is_new = create_or_update_fix_pr(
+                        repository, token, head_branch, base_branch,
+                        args.pr_title, body, draft=args.pr_draft,
+                    )
+                    pr_created = True
+                    print(f"Fix PR {'created' if is_new else 'updated'}: {pr_url}")
+                    notify_slack(f"Self-healing docs fix PR: {pr_url}")
+                except Exception as e:
+                    print(f"WARNING: fix PR creation failed: {e}")
+
+    # Detect-only comment flow: post summary on the triggering PR, no branch
+    if args.comment_on_pr and not args.create_pr:
+        repository = ctx.get("repository")
+        token = GITHUB_TOKEN
+        pr_no = ctx.get("pr_number")
+        if not repository or not token or not pr_no:
+            print("WARNING: --comment-on-pr skipped: need GITHUB_REPOSITORY + GITHUB_TOKEN + PR event.")
+        else:
+            try:
+                body = build_summary_body(results, updated_files=updated or None)
+                post_comment_on_pr(repository, token, int(pr_no), body)
+                print(f"Posted summary comment on PR #{pr_no}")
+            except Exception as e:
+                print(f"WARNING: PR comment failed: {e}")
+
+    write_github_outputs(results["corrections"], results.get("flags", []), pr_created,
+                         pr_number=pr_number, pr_url=pr_url)
 
     if args.json_out:
         try:
@@ -239,6 +320,10 @@ if __name__ == "__main__":
                     {"id": c.doc_section_id, "mode": c.correction_mode, "confidence": c.confidence}
                     for c in results.get("flags", [])
                 ],
+                "updated_files": updated,
+                "pr_created": pr_created,
+                "pr_number": pr_number,
+                "pr_url": pr_url,
             }
             Path(args.json_out).write_text(json.dumps(summary, indent=2), encoding="utf-8")
         except Exception as e:

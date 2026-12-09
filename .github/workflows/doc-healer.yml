@@ -31,7 +31,7 @@ jobs:
         run: |
           pip install -r requirements.txt
 
-      - name: Run Doc Healer (detect only on PRs)
+      - name: Run Doc Healer (detect + comment on PR)
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
@@ -39,7 +39,7 @@ jobs:
           CONFIDENCE_THRESHOLD: '0.75'
           AUTO_MERGE_HIGH_CONFIDENCE: 'false'
         run: |
-          python main.py --repo . --docs docs --json-out heal-summary.json
+          python main.py --repo . --docs docs --comment-on-pr --json-out heal-summary.json
           cat heal-summary.json || true
 
       - name: Upload heal summary

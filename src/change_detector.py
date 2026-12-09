@@ -31,9 +31,12 @@ class ChangeDetector:
                 cwd=self.repo_path,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 check=True,
             )
-            files = [f for f in result.stdout.strip().split("\n") if f]
+            stdout = result.stdout or ""
+            files = [f for f in stdout.strip().split("\n") if f]
             return [f for f in files if Path(f).suffix in CODE_EXTENSIONS]
         except Exception:
             return []
@@ -46,15 +49,17 @@ class ChangeDetector:
                 cwd=self.repo_path,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 check=True,
             )
-            return result.stdout
+            return result.stdout or ""
         except Exception:
             return ""
 
-    def is_meaningful_change(self, file_path: str, diff: str) -> bool:
+    def is_meaningful_change(self, file_path: str, diff: Optional[str]) -> bool:
         # Determine if a diff represents a meaningful change that could affect documentation
-        if not diff.strip():
+        if not diff or not diff.strip():
             return False
 
         # Skip comment-only and whitespace-only changes
