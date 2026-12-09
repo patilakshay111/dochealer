@@ -10,7 +10,7 @@ from dotenv import load_dotenv
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 
-from config import OPENAI_API_KEY, GITHUB_TOKEN, SLACK_WEBHOOK_URL, AUTO_MERGE_HIGH_CONFIDENCE, CONFIDENCE_THRESHOLD, MERGE_METHOD, REQUIRED_CHECKS, WAIT_FOR_CHECKS_TIMEOUT
+from config import GITHUB_TOKEN, SLACK_WEBHOOK_URL, AUTO_MERGE_HIGH_CONFIDENCE, CONFIDENCE_THRESHOLD, MERGE_METHOD, REQUIRED_CHECKS, WAIT_FOR_CHECKS_TIMEOUT, resolve_llm
 from parser import CodeParser, CodeChunk
 from doc_parser import DocParser, DocSection
 from link_graph import LinkGraph
@@ -234,9 +234,12 @@ if __name__ == "__main__":
     load_dotenv()
     args = parse_args()
 
-    if not OPENAI_API_KEY:
+    llm = resolve_llm()
+    if llm["provider"] == "none":
         # Still allow parse/link/detect smoke runs; LLM step will be skipped
-        print("WARNING: OPENAI_API_KEY not set. LLM repair step will be skipped.")
+        print("WARNING: No LLM credentials (OPENAI_API_KEY or GITHUB_TOKEN). LLM repair step will be skipped.")
+    else:
+        print(f"LLM provider: {llm['provider']} (model={llm['model']}, via {llm['source']})")
 
     # In CI, prefer PR-aware diff refs when they exist
     base_ref, target_ref = args.base, args.target

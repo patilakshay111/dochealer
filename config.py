@@ -1,5 +1,6 @@
 # Load configuration from environment variables for the self-healing docs project
 import os
+from typing import Dict
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -23,8 +24,57 @@ SLACK_WEBHOOK_URL = _get_env("INPUT_SLACK_WEBHOOK_URL", "SLACK_WEBHOOK_URL")
 # GitHub token for PR creation and diff parsing
 GITHUB_TOKEN = _get_env("INPUT_GITHUB_TOKEN", "GITHUB_TOKEN")
 
+# LLM provider (default: github-models = Copilot-powered, no OpenAI key needed).
+# Switch with LLM_PROVIDER=openai|github-models|ollama|custom.
+# openai needs OPENAI_API_KEY. github-models needs GITHUB_TOKEN (models:read).
+# Claude/others work via an OpenAI-compatible gateway: provider=custom + LLM_BASE_URL + key.
+LLM_PROVIDER = _get_env("INPUT_LLM_PROVIDER", "LLM_PROVIDER", default="github-models").lower()
+if LLM_PROVIDER not in ("auto", "openai", "github-models", "ollama", "custom"):
+    LLM_PROVIDER = "github-models"
+
 # LLM model (override with LLM_MODEL env if needed)
 LLM_MODEL = _get_env("INPUT_LLM_MODEL", "LLM_MODEL", default="gpt-4o-mini")
+
+# Custom base URL for ollama/custom providers (e.g. http://localhost:11434/v1)
+LLM_BASE_URL = _get_env("INPUT_LLM_BASE_URL", "LLM_BASE_URL", default="")
+
+GITHUB_MODELS_BASE_URL = "https://models.github.ai/inference"
+GITHUB_MODELS_DEFAULT_MODEL = "openai/gpt-4o-mini"
+
+
+def _normalize_github_models_name(name: str) -> str:
+    # GitHub Models uses publisher/model IDs; accept bare gpt-4o-mini too
+    n = (name or "").strip()
+    if not n or n == "gpt-4o-mini":
+        return GITHUB_MODELS_DEFAULT_MODEL
+    if "/" in n:
+        return n
+    if n.startswith("gpt-"):
+        return f"openai/{n}"
+    return n
+
+
+def resolve_llm() -> Dict[str, str]:
+    # Returns {provider, model, base_url, api_key, source} - never raises
+    provider = LLM_PROVIDER
+    if provider == "auto":
+        if OPENAI_API_KEY:
+            provider = "openai"
+        elif GITHUB_TOKEN:
+            provider = "github-models"
+        else:
+            return {"provider": "none", "model": LLM_MODEL, "base_url": "", "api_key": "", "source": "none"}
+    if provider == "openai":
+        return {"provider": "openai", "model": LLM_MODEL or "gpt-4o-mini",
+                "base_url": LLM_BASE_URL, "api_key": OPENAI_API_KEY, "source": "OPENAI_API_KEY"}
+    if provider == "github-models":
+        return {"provider": "github-models", "model": _normalize_github_models_name(LLM_MODEL),
+                "base_url": LLM_BASE_URL or GITHUB_MODELS_BASE_URL,
+                "api_key": GITHUB_TOKEN, "source": "GITHUB_TOKEN via GitHub Models"}
+    # ollama / custom: OpenAI-compatible endpoint
+    return {"provider": provider, "model": LLM_MODEL or "gpt-4o-mini",
+            "base_url": LLM_BASE_URL, "api_key": OPENAI_API_KEY or GITHUB_TOKEN or "ollama",
+            "source": "custom base_url"}
 
 
 def _get_threshold() -> float:

@@ -1,4 +1,4 @@
-# streamlit_app.py: Streamlit UI for the self-healing docs pipeline
+# streamlit_app.py: Streamlit UI for the DocHealer pipeline
 import shutil
 import tempfile
 import streamlit as st
@@ -8,16 +8,18 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 
 from main import run_pipeline
-from config import OPENAI_API_KEY
+from config import resolve_llm
 
-st.set_page_config(page_title="Self-Healing Docs", page_icon="📄", layout="wide")
+st.set_page_config(page_title="DocHealer", page_icon="📄", layout="wide")
 
-st.title("📄 Self-Healing Technical Documentation")
-st.caption("Detects stale docs from code changes and auto-generates fixes")
+st.title("📄 DocHealer")
+st.caption("Self-healing docs — no OpenAI key needed on Copilot (GitHub Models). Switch provider anytime.")
 
-if not OPENAI_API_KEY:
-    st.error("OPENAI_API_KEY not set. Please copy .env.example to .env and add your API key.")
+llm = resolve_llm()
+if llm["provider"] == "none":
+    st.error("No LLM credentials. Locally set GITHUB_TOKEN (Copilot / GitHub Models, default) or OPENAI_API_KEY in .env.")
     st.stop()
+st.sidebar.success(f"LLM: {llm['provider']} · {llm['model']}")
 
 col1, col2 = st.columns([3, 1])
 

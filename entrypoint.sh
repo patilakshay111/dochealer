@@ -25,6 +25,15 @@ fi
 if [ -n "$INPUT_WAIT_FOR_CHECKS_TIMEOUT" ]; then
   export WAIT_FOR_CHECKS_TIMEOUT="$INPUT_WAIT_FOR_CHECKS_TIMEOUT"
 fi
+if [ -n "$INPUT_LLM_PROVIDER" ]; then
+  export LLM_PROVIDER="$INPUT_LLM_PROVIDER"
+fi
+if [ -n "$INPUT_LLM_MODEL" ]; then
+  export LLM_MODEL="$INPUT_LLM_MODEL"
+fi
+if [ -n "$INPUT_LLM_BASE_URL" ]; then
+  export LLM_BASE_URL="$INPUT_LLM_BASE_URL"
+fi
 
 # Docker actions: user repo is at $GITHUB_WORKSPACE, action code is where this script lives
 ACTION_DIR="$(cd "$(dirname "$0")" && pwd)"

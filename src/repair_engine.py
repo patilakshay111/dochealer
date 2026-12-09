@@ -3,7 +3,7 @@ import json
 from typing import List, Dict, Optional, Tuple
 from pydantic import BaseModel
 from openai import OpenAI
-from config import OPENAI_API_KEY, CONFIDENCE_THRESHOLD, AUTO_MERGE_HIGH_CONFIDENCE, LLM_MODEL
+from config import CONFIDENCE_THRESHOLD, AUTO_MERGE_HIGH_CONFIDENCE, resolve_llm
 from parser import CodeChunk
 from doc_parser import DocSection
 from link_graph import Link
@@ -45,22 +45,34 @@ def _parse_json_safely(raw: str) -> Dict:
 
 class RepairEngine:
     # Verifies staleness with an LLM and generates targeted corrections for doc sections
+    # Provider-agnostic: OpenAI, GitHub Models (Copilot-powered), or any OpenAI-compatible endpoint
 
-    def __init__(self, api_key: Optional[str] = None):
-        self.api_key = api_key or OPENAI_API_KEY
+    def __init__(self, api_key: Optional[str] = None, base_url: Optional[str] = None,
+                 model: Optional[str] = None):
+        resolved = resolve_llm()
+        self.provider = resolved["provider"]
+        self.model = model or resolved["model"]
+        self.base_url = base_url if base_url is not None else resolved["base_url"]
+        self.api_key = api_key or resolved["api_key"]
+        self.source = resolved["source"]
         self._client: Optional[OpenAI] = None
 
     @property
     def client(self) -> OpenAI:
         if self._client is None:
             if not self.api_key:
-                raise RuntimeError("OPENAI_API_KEY is not set. Set it in .env or environment.")
-            self._client = OpenAI(api_key=self.api_key)
+                raise RuntimeError(
+                    "No LLM credentials. Set OPENAI_API_KEY (provider=openai) or "
+                    "GITHUB_TOKEN with models:read (provider=github-models).")
+            kwargs: Dict = {"api_key": self.api_key}
+            if self.base_url:
+                kwargs["base_url"] = self.base_url
+            self._client = OpenAI(**kwargs)
         return self._client
 
     def _chat(self, prompt: str, temperature: float = 0.0, json_mode: bool = False) -> str:
         kwargs: Dict = {
-            "model": LLM_MODEL,
+            "model": self.model,
             "messages": [{"role": "user", "content": prompt}],
             "temperature": temperature,
         }

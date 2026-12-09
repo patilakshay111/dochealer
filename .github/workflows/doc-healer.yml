@@ -18,6 +18,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      models: read
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -33,8 +34,10 @@ jobs:
         run: |
           pip install -r requirements.txt
 
-      - name: Run Doc Healer (detect + comment on PR)
+      - name: Run DocHealer (detect + comment on PR, Copilot-powered, no OpenAI key needed)
         env:
+          LLM_PROVIDER: github-models
+          LLM_MODEL: openai/gpt-4o-mini
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

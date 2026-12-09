@@ -1,13 +1,26 @@
 name: 'DocHealer'
-description: 'Keeps docs fresh: detects stale sections, opens fix PRs, auto-merges when green.'
+description: 'No OpenAI key needed - runs on Copilot. Finds stale docs, opens fix PRs.'
 author: 'Akshay Patil'
 branding:
   icon: 'file-text'
   color: 'blue'
 inputs:
   openai_api_key:
-    description: 'OpenAI API key for LLM-based staleness checking and correction'
-    required: true
+    description: 'OpenAI API key (optional if llm_provider=github-models with GITHUB_TOKEN)'
+    required: false
+    default: ''
+  llm_provider:
+    description: 'LLM provider, default Copilot (no key needed): github-models | openai | ollama | custom'
+    required: false
+    default: 'github-models'
+  llm_model:
+    description: 'LLM model (default openai/gpt-4o-mini on Copilot; gpt-4o-mini on OpenAI)'
+    required: false
+    default: ''
+  llm_base_url:
+    description: 'Custom OpenAI-compatible endpoint (for ollama/custom, e.g. OpenRouter for Claude)'
+    required: false
+    default: ''
   slack_webhook_url:
     description: 'Slack webhook URL for alerts'
     required: false
