@@ -9,7 +9,7 @@ Settings → General → Pull Requests → check **Allow auto-merge**.
 Or via CLI:
 
 ```bash
-gh api repos/patilakshay111/Project-self-healing-docs-with-PR -f allow_auto_merge=true
+gh api repos/patilakshay111/dochealer -f allow_auto_merge=true
 ```
 
 ## 2. Require the `tests` check before merging into `main`
@@ -57,7 +57,7 @@ Expected: `contexts` contains `tests` (the job name in `.github/workflows/ci.yml
 ## 4. Recommended Action inputs
 
 ```yaml
-- uses: patilakshay111/Project-self-healing-docs-with-PR@v0.1
+- uses: patilakshay111/dochealer@v0.1
   with:
     openai_api_key: ${{ secrets.OPENAI_API_KEY }}
     auto_merge_high_confidence: 'true'

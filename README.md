@@ -1,6 +1,6 @@
 # <img src="assets/logo.svg" width="48" align="left" alt="DocHealer logo"> DocHealer
 
-[![GitHub release](https://img.shields.io/github/release/patilakshay111/Project-self-healing-docs-with-PR.svg?label=Latest)](https://github.com/patilakshay111/Project-self-healing-docs-with-PR/releases/latest)
+[![GitHub release](https://img.shields.io/github/release/patilakshay111/dochealer.svg?label=Latest)](https://github.com/patilakshay111/dochealer/releases/latest)
 [![GitHub Marketplace](https://img.shields.io/badge/Marketplace-DocHealer-blue?logo=github)](https://github.com/marketplace/actions/dochealer)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue?logo=python)](https://www.python.org/)
@@ -82,8 +82,8 @@ Concept: white doc page (truth) + emerald healing cross (fix) + pulse-check line
 ### 1. Clone and install
 
 ```bash
-git clone https://github.com/patilakshay111/Project-self-healing-docs-with-PR.git
-cd Project-self-healing-docs-with-PR
+git clone https://github.com/patilakshay111/dochealer.git
+cd dochealer
 pip install -r requirements.txt
 pip install pytest
 ```
@@ -148,7 +148,7 @@ jobs:
           fetch-depth: 0
 
       - name: DocHealer
-        uses: patilakshay111/Project-self-healing-docs-with-PR@v0.2
+        uses: patilakshay111/dochealer@v0.2
         with:
           openai_api_key: ${{ secrets.OPENAI_API_KEY }}
           confidence_threshold: '0.75'
@@ -160,7 +160,7 @@ jobs:
           wait_for_checks_timeout: '300'
 ```
 
-Replace `patilakshay111/Project-self-healing-docs-with-PR` with your fork if you forked the repo.
+Replace `patilakshay111/dochealer` with your fork if you forked the repo.
 
 #### Required Secrets
 
@@ -191,7 +191,7 @@ gh release create v0.2 --title "DocHealer v0.2" --notes "Self-healing docs: stal
 Users install with:
 
 ```yaml
-- uses: patilakshay111/Project-self-healing-docs-with-PR@v0.2
+- uses: patilakshay111/dochealer@v0.2
 ```
 
 ## Sample Documentation
