@@ -4,9 +4,12 @@ from typing import List, Dict, Optional, Tuple
 from pydantic import BaseModel
 from openai import OpenAI
 from config import CONFIDENCE_THRESHOLD, AUTO_MERGE_HIGH_CONFIDENCE, resolve_llm
+from logutil import get_logger
 from parser import CodeChunk
 from doc_parser import DocSection
 from link_graph import Link
+
+log = get_logger("repair")
 
 
 class StalenessCheck(BaseModel):
@@ -45,7 +48,7 @@ def _parse_json_safely(raw: str) -> Dict:
 
 class RepairEngine:
     # Verifies staleness with an LLM and generates targeted corrections for doc sections
-    # Provider-agnostic: OpenAI, GitHub Models (Copilot-powered), or any OpenAI-compatible endpoint
+    # Provider-agnostic: OpenAI, Gemini (free tier), Ollama, or any OpenAI-compatible endpoint
 
     def __init__(self, api_key: Optional[str] = None, base_url: Optional[str] = None,
                  model: Optional[str] = None):
@@ -63,7 +66,7 @@ class RepairEngine:
             if not self.api_key:
                 raise RuntimeError(
                     "No LLM credentials. Set OPENAI_API_KEY (provider=openai) or "
-                    "GITHUB_TOKEN with models:read (provider=github-models).")
+                    "GEMINI_API_KEY (provider=gemini, free tier).")
             kwargs: Dict = {"api_key": self.api_key}
             if self.base_url:
                 kwargs["base_url"] = self.base_url
@@ -83,7 +86,24 @@ class RepairEngine:
             except Exception:
                 pass
         response = self.client.chat.completions.create(**kwargs)
-        return response.choices[0].message.content or ""
+        if isinstance(response, str):
+            return response
+        choices = getattr(response, "choices", None) or []
+        if not choices:
+            return ""
+        msg = getattr(choices[0], "message", None)
+        content = getattr(msg, "content", None) if msg is not None else None
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            parts = []
+            for p in content:
+                if isinstance(p, dict):
+                    parts.append(str(p.get("text", "")))
+                else:
+                    parts.append(str(getattr(p, "text", "")))
+            return "".join(parts)
+        return ""
 
     def check_staleness(self, old_code: str, new_code: str, doc_section: DocSection) -> StalenessCheck:
         # Ask the LLM whether the doc section is still accurate given the code change
@@ -103,12 +123,16 @@ CODE REFERENCES IN DOC: {', '.join(doc_section.code_references[:20])}
 Respond with JSON only, no markdown:
 {{"is_stale": true or false, "confidence": 0.0 to 1.0, "explanation": "brief explanation", "specific_issues": ["issue1"]}}
 """
+        content = ""
         try:
             content = self._chat(prompt, temperature=0, json_mode=True)
             data = _parse_json_safely(content)
-        except Exception:
+        except Exception as e:
+            log.warning("LLM staleness call failed (%s/%s): %s",
+                        self.provider, self.model, str(e)[:300])
             data = {"is_stale": False, "confidence": 0.0, "explanation": "llm error", "specific_issues": []}
         if not data:
+            log.info("LLM returned non-JSON (preview %.150r); treating as not-stale", content[:150])
             data = {"is_stale": False, "confidence": 0.0, "explanation": "parse error", "specific_issues": []}
 
         try:
@@ -199,16 +223,21 @@ Respond with JSON only, no markdown:
         # For each suspect doc section, check staleness and generate corrections if needed
         # Both auto_fix AND human_review corrections are returned; caller routes by mode
         corrections: List[Correction] = []
+        log.info("Checking %d suspect doc sections for staleness...", len(suspects))
         for section in suspects:
             try:
                 staleness = self.check_staleness(old_code, new_code, section)
-            except Exception:
+            except Exception as e:
+                log.warning("Staleness check failed for %s: %s", section.id, str(e)[:200])
                 continue
+            log.info("Verdict %s: stale=%s confidence=%.2f (%s)",
+                     section.id, staleness.is_stale, staleness.confidence, staleness.explanation[:160])
             if not staleness.is_stale:
                 continue
             try:
                 correction = self.generate_correction(section, new_code, staleness)
-            except Exception:
+            except Exception as e:
+                log.warning("Correction generation failed for %s: %s", section.id, str(e)[:200])
                 continue
             if correction.correction_mode == "human_review":
                 corrections.append(correction)

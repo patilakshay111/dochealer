@@ -90,6 +90,7 @@ def run_pipeline(repo_path: str = ".", docs_path: str = "docs",
                 if not affected_doc_ids:
                     affected_doc_ids = link_graph.find_affected_docs_by_file(change.file_path)
                 suspects = [s for s in sections if s.id in affected_doc_ids]
+                log.info("Change %s maps to %d suspect doc sections", change.file_path, len(suspects))
                 if not suspects:
                     continue
                 try:
@@ -244,7 +245,7 @@ if __name__ == "__main__":
     llm = resolve_llm()
     if llm["provider"] == "none":
         # Still allow parse/link/detect smoke runs; LLM step will be skipped
-        log.warning("No LLM credentials (OPENAI_API_KEY or GITHUB_TOKEN). LLM repair step will be skipped.")
+        log.warning("No LLM credentials (OPENAI_API_KEY or GEMINI_API_KEY). LLM repair step will be skipped.")
     else:
         log.info("LLM provider: %s (model=%s, via %s)", llm["provider"], llm["model"], llm["source"])
 

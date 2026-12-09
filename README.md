@@ -4,14 +4,15 @@
 [![GitHub Marketplace](https://img.shields.io/badge/Marketplace-DocHealer-blue?logo=github)](https://github.com/marketplace/actions/dochealer)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue?logo=python)](https://www.python.org/)
-[![Copilot](https://img.shields.io/badge/Copilot-Default%20LLM-green?logo=githubcopilot)](https://models.github.ai/)
+[![OpenAI](https://img.shields.io/badge/OpenAI-Default%20LLM-green?logo=openai)](https://platform.openai.com/)
+[![Gemini](https://img.shields.io/badge/Gemini-Free%20tier-blue?logo=google)](https://ai.google.dev/)
 [![Docker](https://img.shields.io/badge/Docker-Ready-blue?logo=docker)](https://www.docker.com/)
 [![GitHub Actions](https://img.shields.io/badge/CI-GitHub%20Actions-gray?logo=github-actions)](https://github.com/features/actions)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
-**DocHealer keeps docs fresh on every PR — no OpenAI key needed, runs on Copilot by default.** It maps docs to code, detects meaningful diffs, asks an LLM if each section went stale, rewrites only the stale parts, validates with a second pass, then opens a fix PR, comments the report, and auto-merges pure high-confidence batches once CI is green. Switch LLM anytime: `LLM_PROVIDER=openai|github-models|ollama|custom` (Claude via OpenRouter gateway).
+**DocHealer keeps docs fresh on every PR.** It maps docs to code, detects meaningful diffs, asks an LLM if each section went stale, rewrites only the stale parts, validates with a second pass, then opens a fix PR, comments the report, and auto-merges pure high-confidence batches once CI is green. LLM: OpenAI by default, Gemini free tier supported (`LLM_PROVIDER=gemini`), Ollama/custom gateways for Claude via OpenRouter.
 
-> Short description (Marketplace, 76 chars): **No OpenAI key needed - runs on Copilot. Finds stale docs, opens fix PRs.**
+> Short description (Marketplace, 80 chars, also in `action.yml`): **Keeps docs fresh: detects stale sections, opens fix PRs, auto-merges when green.**
 
 ## What It Does
 
@@ -96,14 +97,15 @@ Copy `.env.example` to `.env` and fill in your values:
 cp .env.example .env
 ```
 
-Edit `.env` — default is Copilot, no OpenAI key needed:
+Edit `.env` — OpenAI by default, Gemini free tier supported:
 ```
-# Copilot (default): needs GITHUB_TOKEN with models:read (auto in Actions)
-LLM_PROVIDER=github-models
-LLM_MODEL=openai/gpt-4o-mini
-GITHUB_TOKEN=ghp_your-token-here
-# Only if you prefer OpenAI: LLM_PROVIDER=openai + OPENAI_API_KEY=sk-...
+# LLM (default openai). Free option: LLM_PROVIDER=gemini + GEMINI_API_KEY from ai.google.dev
+LLM_PROVIDER=openai
+LLM_MODEL=
+OPENAI_API_KEY=sk-your-key-here
+GEMINI_API_KEY=
 # Claude via gateway: LLM_PROVIDER=custom + LLM_BASE_URL=https://openrouter.ai/api/v1 + key
+LLM_BASE_URL=
 SLACK_WEBHOOK_URL=https://hooks.slack.com/services/your/webhook/url
 CONFIDENCE_THRESHOLD=0.75
 AUTO_MERGE_HIGH_CONFIDENCE=false
@@ -151,10 +153,11 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: DocHealer (Copilot-powered, no OpenAI key needed)
+      - name: DocHealer
         uses: patilakshay111/dochealer@v0.2
         with:
-          # llm_provider defaults to github-models (Copilot). No openai_api_key needed.
+          # LLM: OpenAI by default. Free option: llm_provider: 'gemini' + gemini_api_key.
+          openai_api_key: ${{ secrets.OPENAI_API_KEY }}
           confidence_threshold: '0.75'
           create_pr: 'true'
           comment_on_pr: 'true'
@@ -164,7 +167,9 @@ jobs:
           wait_for_checks_timeout: '300'
 ```
 
-> Switch LLM anytime: `llm_provider: openai` (+ `openai_api_key`) for OpenAI, or `llm_provider: custom` + `llm_base_url` for gateways like OpenRouter (Claude). Default stays Copilot.
+> Switch LLM anytime: `llm_provider: 'gemini'` (+ `gemini_api_key`, free tier at ai.google.dev), or `llm_provider: 'custom'` + `llm_base_url` for gateways like OpenRouter (Claude). Default is OpenAI.
+>
+> NOTE: GitHub Models (`models.github.ai`, Copilot API) was retired by GitHub in July 2026 and is not supported — old `github-models` configs will only run detect-only.
 
 Replace `patilakshay111/dochealer` with your fork if you forked the repo.
 
@@ -174,17 +179,17 @@ Add these in your repository **Settings → Secrets and variables → Actions**:
 
 | Secret | Required | Description |
 |--------|----------|-------------|
-| `OPENAI_API_KEY` | Only for `llm_provider: openai` | Your OpenAI API key |
+| `OPENAI_API_KEY` | For default `llm_provider: openai` | Your OpenAI API key |
+| `GEMINI_API_KEY` | For `llm_provider: gemini` (free tier) | From ai.google.dev |
 | `SLACK_WEBHOOK_URL` | No | Slack webhook URL for alerts |
-| `GITHUB_TOKEN` | Auto-provided | Used for PRs AND Copilot LLM (`${{ secrets.GITHUB_TOKEN }}`) |
+| `GITHUB_TOKEN` | Auto-provided | Used for PRs/comments (`${{ secrets.GITHUB_TOKEN }}`) |
 
-Job permissions must include `models: read` for the Copilot LLM (plus `contents: write`, `pull-requests: write`):
+Job permissions (`contents: write`, `pull-requests: write`):
 
 ```yaml
 permissions:
   contents: write
   pull-requests: write
-  models: read
 ```
 
 #### Publish to GitHub Marketplace (DocHealer)
@@ -200,8 +205,8 @@ git push origin v0.2
 gh release create v0.2 --title "DocHealer v0.2" --notes "Self-healing docs: stale detection, fix PRs, PR comments, CI-gated auto-merge. See README."
 ```
 4. Open the release page → check **Publish this Action to the Marketplace** → Category: **Utilities** (secondary: Code review) → Publish
-5. Marketplace short description to paste (76/125 chars):
-> **No OpenAI key needed - runs on Copilot. Finds stale docs, opens fix PRs.**
+5. Marketplace short description to paste (80/125 chars):
+> **Keeps docs fresh: detects stale sections, opens fix PRs, auto-merges when green.**
 
 Users install with:
 

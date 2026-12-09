@@ -29,34 +29,28 @@ SLACK_WEBHOOK_URL = _get_env("INPUT_SLACK_WEBHOOK_URL", "SLACK_WEBHOOK_URL")
 # GitHub token for PR creation and diff parsing
 GITHUB_TOKEN = _get_env("INPUT_GITHUB_TOKEN", "GITHUB_TOKEN")
 
-# LLM provider (default: github-models = Copilot-powered, no OpenAI key needed).
-# Switch with LLM_PROVIDER=openai|github-models|ollama|custom.
-# openai needs OPENAI_API_KEY. github-models needs GITHUB_TOKEN (models:read).
+# Free LLM keys (at least one needed for the repair step; detect-only works without)
+GEMINI_API_KEY = _get_env("INPUT_GEMINI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY")
+
+# LLM provider (default: openai).
+# Switch with LLM_PROVIDER=openai|gemini|ollama|custom.
+# openai needs OPENAI_API_KEY. gemini needs GEMINI_API_KEY (free tier at ai.google.dev).
 # Claude/others work via an OpenAI-compatible gateway: provider=custom + LLM_BASE_URL + key.
-LLM_PROVIDER = _get_env("INPUT_LLM_PROVIDER", "LLM_PROVIDER", default="github-models").lower()
-if LLM_PROVIDER not in ("auto", "openai", "github-models", "ollama", "custom"):
-    LLM_PROVIDER = "github-models"
+# NOTE: GitHub Models (models.github.ai) was retired by GitHub in July 2026 and
+# is intentionally NOT supported - its endpoint no longer serves inference.
+LLM_PROVIDER = _get_env("INPUT_LLM_PROVIDER", "LLM_PROVIDER", default="openai").lower()
+if LLM_PROVIDER not in ("auto", "openai", "gemini", "ollama", "custom"):
+    LLM_PROVIDER = "openai"
 
 # LLM model (override with LLM_MODEL env if needed)
-LLM_MODEL = _get_env("INPUT_LLM_MODEL", "LLM_MODEL", default="gpt-4o-mini")
+LLM_MODEL = _get_env("INPUT_LLM_MODEL", "LLM_MODEL", default="")
 
-# Custom base URL for ollama/custom providers (e.g. http://localhost:11434/v1)
+# Custom base URL for ollama/custom providers (e.g. http://localhost:11434/v1,
+# or https://openrouter.ai/api/v1 for Claude via OpenRouter)
 LLM_BASE_URL = _get_env("INPUT_LLM_BASE_URL", "LLM_BASE_URL", default="")
 
-GITHUB_MODELS_BASE_URL = "https://models.github.ai/inference"
-GITHUB_MODELS_DEFAULT_MODEL = "openai/gpt-4o-mini"
-
-
-def _normalize_github_models_name(name: str) -> str:
-    # GitHub Models uses publisher/model IDs; accept bare gpt-4o-mini too
-    n = (name or "").strip()
-    if not n or n == "gpt-4o-mini":
-        return GITHUB_MODELS_DEFAULT_MODEL
-    if "/" in n:
-        return n
-    if n.startswith("gpt-"):
-        return f"openai/{n}"
-    return n
+GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+GEMINI_DEFAULT_MODEL = "gemini-2.0-flash"
 
 
 def resolve_llm() -> Dict[str, str]:
@@ -65,20 +59,21 @@ def resolve_llm() -> Dict[str, str]:
     if provider == "auto":
         if OPENAI_API_KEY:
             provider = "openai"
-        elif GITHUB_TOKEN:
-            provider = "github-models"
+        elif GEMINI_API_KEY:
+            provider = "gemini"
         else:
-            return {"provider": "none", "model": LLM_MODEL, "base_url": "", "api_key": "", "source": "none"}
+            return {"provider": "none", "model": LLM_MODEL or "gpt-4o-mini",
+                    "base_url": "", "api_key": "", "source": "none"}
     if provider == "openai":
         return {"provider": "openai", "model": LLM_MODEL or "gpt-4o-mini",
                 "base_url": LLM_BASE_URL, "api_key": OPENAI_API_KEY, "source": "OPENAI_API_KEY"}
-    if provider == "github-models":
-        return {"provider": "github-models", "model": _normalize_github_models_name(LLM_MODEL),
-                "base_url": LLM_BASE_URL or GITHUB_MODELS_BASE_URL,
-                "api_key": GITHUB_TOKEN, "source": "GITHUB_TOKEN via GitHub Models"}
+    if provider == "gemini":
+        return {"provider": "gemini", "model": LLM_MODEL or GEMINI_DEFAULT_MODEL,
+                "base_url": LLM_BASE_URL or GEMINI_BASE_URL,
+                "api_key": GEMINI_API_KEY, "source": "GEMINI_API_KEY (free tier)"}
     # ollama / custom: OpenAI-compatible endpoint
     return {"provider": provider, "model": LLM_MODEL or "gpt-4o-mini",
-            "base_url": LLM_BASE_URL, "api_key": OPENAI_API_KEY or GITHUB_TOKEN or "ollama",
+            "base_url": LLM_BASE_URL, "api_key": OPENAI_API_KEY or GEMINI_API_KEY or "ollama",
             "source": "custom base_url"}
 
 

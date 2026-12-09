@@ -37,6 +37,9 @@ fi
 if [ -n "$INPUT_LLM_BASE_URL" ]; then
   export LLM_BASE_URL="$INPUT_LLM_BASE_URL"
 fi
+if [ -n "$INPUT_GEMINI_API_KEY" ]; then
+  export GEMINI_API_KEY="$INPUT_GEMINI_API_KEY"
+fi
 
 # Docker actions: user repo is at $GITHUB_WORKSPACE, action code is where this script lives
 ACTION_DIR="$(cd "$(dirname "$0")" && pwd)"

@@ -1,20 +1,28 @@
 name: 'DocHealer'
-description: 'No OpenAI key needed - runs on Copilot. Finds stale docs, opens fix PRs.'
+description: 'Keeps docs fresh: detects stale sections, opens fix PRs, auto-merges when green.'
 author: 'Akshay Patil'
 branding:
   icon: 'file-text'
   color: 'blue'
 inputs:
   openai_api_key:
-    description: 'OpenAI API key (optional if llm_provider=github-models with GITHUB_TOKEN)'
+    description: 'OpenAI API key (needs llm_provider: openai)'
+    required: false
+    default: ''
+  gemini_api_key:
+    description: 'Gemini API key, free tier at ai.google.dev (needs llm_provider: gemini)'
     required: false
     default: ''
   llm_provider:
-    description: 'LLM provider, default Copilot (no key needed): github-models | openai | ollama | custom'
+    description: 'LLM provider: openai | gemini (free) | ollama | custom'
     required: false
-    default: 'github-models'
+    default: 'openai'
   llm_model:
-    description: 'LLM model (default openai/gpt-4o-mini on Copilot; gpt-4o-mini on OpenAI)'
+    description: 'LLM model (default gpt-4o-mini on OpenAI, gemini-2.0-flash on Gemini)'
+    required: false
+    default: ''
+  llm_base_url:
+    description: 'Custom OpenAI-compatible endpoint (for ollama/custom, e.g. OpenRouter for Claude)'
     required: false
     default: ''
   llm_base_url:

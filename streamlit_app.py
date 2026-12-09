@@ -13,14 +13,14 @@ from config import resolve_llm
 st.set_page_config(page_title="DocHealer", page_icon="📄", layout="wide")
 
 st.title("📄 DocHealer")
-st.caption("Self-healing docs — no OpenAI key needed on Copilot (GitHub Models). Switch provider anytime.")
+st.caption("Self-healing docs — OpenAI by default, Gemini free tier supported. Switch provider anytime.")
 
 page = st.sidebar.radio("Page", ["Run pipeline", "Install to repos"], index=0)
 
 if page == "Run pipeline":
     llm = resolve_llm()
     if llm["provider"] == "none":
-        st.error("No LLM credentials. Locally set GITHUB_TOKEN (Copilot / GitHub Models, default) or OPENAI_API_KEY in .env.")
+        st.error("No LLM credentials. Set OPENAI_API_KEY (provider=openai) or GEMINI_API_KEY (provider=gemini, free) in .env.")
         st.stop()
     st.sidebar.success(f"LLM: {llm['provider']} · {llm['model']}")
 
@@ -87,7 +87,7 @@ if page == "Run pipeline":
 
 else:
     st.header("Install DocHealer to your repos")
-    st.caption("Picks repos, clicks install — the workflow file is committed for you. No OpenAI key needed (Copilot default).")
+    st.caption("Picks repos, clicks install — the workflow file is committed for you. Add an LLM key for auto-fixes (OpenAI, or free Gemini).")
 
     token = st.text_input("GitHub token (classic PAT, scopes: repo, workflow)",
                           type="password",
@@ -97,7 +97,8 @@ else:
     with col_a:
         auto_merge = st.checkbox("Auto-merge when green", value=False)
     with col_b:
-        provider = st.selectbox("LLM provider", ["github-models", "openai", "custom"], index=0)
+        provider = st.selectbox("LLM provider", ["openai", "gemini", "custom"], index=0,
+                                      help="gemini = free tier (GEMINI_API_KEY secret); custom = gateways like OpenRouter")
     with col_c:
         action_ref = st.text_input("Action version", value="patilakshay111/dochealer@v0.2")
 
@@ -171,6 +172,8 @@ def _installer_workflow_yaml(action_ref: str, provider: str, auto_merge: bool) -
     extra = ""
     if provider == "openai":
         extra = "          openai_api_key: ${{ secrets.OPENAI_API_KEY }}\n"
+    elif provider == "gemini":
+        extra = "          gemini_api_key: ${{ secrets.GEMINI_API_KEY }}\n"
     return f"""name: DocHealer
 
 on:
@@ -190,7 +193,6 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-      models: read
     steps:
       - uses: actions/checkout@v4
         with:
