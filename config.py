@@ -49,6 +49,13 @@ MERGE_METHOD = _get_env("INPUT_MERGE_METHOD", "MERGE_METHOD", default="squash").
 if MERGE_METHOD not in ("squash", "merge", "rebase"):
     MERGE_METHOD = "squash"
 
+# Comma-separated required check names that must be green before immediate merge.
+# Empty = all checks on the fix-PR head SHA must be green.
+REQUIRED_CHECKS = [c.strip() for c in _get_env("INPUT_REQUIRED_CHECKS", "REQUIRED_CHECKS", default="").split(",") if c.strip()]
+
+# Seconds to wait for pending checks before falling back to auto-merge request (0 = no wait)
+WAIT_FOR_CHECKS_TIMEOUT = int(_get_env("INPUT_WAIT_FOR_CHECKS_TIMEOUT", "WAIT_FOR_CHECKS_TIMEOUT", default="0") or "0")
+
 # ChromaDB persistence directory for the code-to-docs link graph
 CHROMA_PERSIST_DIR = _get_env("CHROMA_PERSIST_DIR", default=".chroma")
 

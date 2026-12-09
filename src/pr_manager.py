@@ -281,9 +281,12 @@ def should_auto_merge(corrections, flags, auto_merge_enabled: bool) -> bool:
 
 
 def try_auto_merge(repository: str, token: str, pr_number: int,
-                   merge_method: str = "squash") -> Tuple[bool, str]:
-    # Try immediate squash merge when clean, else enable GitHub auto-merge (GraphQL).
-    # Returns (merged_or_enabled, message). Never raises.
+                   merge_method: str = "squash",
+                   required_checks: Optional[List[str]] = None,
+                   wait_seconds: int = 0) -> Tuple[bool, str]:
+    # Merge only when CI is green. Immediate merge if clean+green, else enable
+    # GitHub auto-merge so it merges once required checks pass. Never raises.
+    # Returns (merged_or_enabled, message).
     import time
 
     method = (merge_method or "squash").strip().lower()
@@ -297,6 +300,30 @@ def try_auto_merge(repository: str, token: str, pr_number: int,
             return True, "already merged"
         if getattr(pr, "draft", False):
             return False, "skipped: PR is draft"
+        head_sha = getattr(getattr(pr, "head", None), "sha", "") or ""
+
+        # Poll checks if caller wants to wait (e.g. wait 300s for CI)
+        deadline = time.time() + max(0, int(wait_seconds or 0))
+        checks = fetch_commit_checks(repository, token, head_sha, required_checks) if head_sha else {
+            "total": 0, "succeeded": 0, "failed": [], "pending": [], "skipped": [],
+        }
+        while checks["pending"] and time.time() < deadline:
+            time.sleep(10)
+            try:
+                pr = repo.get_pull(int(pr_number))
+            except Exception:
+                break
+            checks = fetch_commit_checks(repository, token, head_sha, required_checks)
+
+        if checks["failed"]:
+            return False, f"blocked: failing checks: {', '.join(checks['failed'][:5])}"
+        if checks["total"] == 0:
+            note = "no check runs yet for head sha"
+        elif checks["pending"]:
+            note = f"waiting on checks: {', '.join(checks['pending'][:5])}"
+        else:
+            note = f"all {checks['succeeded']}/{checks['total']} checks green"
+
         # Refresh mergeable state (GitHub computes it async)
         mergeable_state = getattr(pr, "mergeable_state", None)
         for _ in range(3):
@@ -308,18 +335,17 @@ def try_auto_merge(repository: str, token: str, pr_number: int,
                 mergeable_state = getattr(pr, "mergeable_state", None)
             except Exception:
                 break
-        if mergeable_state == "clean":
+        if mergeable_state == "clean" and not checks["failed"] and not checks["pending"] and checks["total"] > 0:
             try:
                 pr.merge(merge_method=method, commit_title=f"docs: auto-merge high-confidence fixes (#{pr_number})")
-                return True, f"merged via {method}"
+                return True, f"merged via {method} ({note})"
             except Exception as e:
-                # fall through to auto-merge request
                 last_err = str(e)
             else:
                 last_err = ""
         else:
-            last_err = f"mergeable_state={mergeable_state}"
-        # Fallback: enable auto-merge so it merges once checks pass
+            last_err = f"mergeable_state={mergeable_state}, {note}"
+        # Fallback: enable auto-merge so GitHub merges once required checks pass
         node_id = None
         try:
             node_id = pr.raw_data.get("node_id")
@@ -342,8 +368,92 @@ def try_auto_merge(repository: str, token: str, pr_number: int,
         )
         data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
         if resp.status_code == 200 and data.get("data", {}).get("enablePullRequestAutoMerge"):
-            return True, f"auto-merge enabled ({method}, state={mergeable_state})"
+            return True, f"auto-merge enabled ({method}, {note}, state={mergeable_state})"
         err = (data.get("errors") or [{}])[0].get("message", resp.text[:300])
-        return False, f"auto-merge not enabled ({mergeable_state}): {err}"
+        return False, f"auto-merge not enabled ({mergeable_state}, {note}): {err}"
     except Exception as e:
         return False, f"auto-merge failed: {e}"
+
+
+def _normalize_check_name(name: str) -> str:
+    return (name or "").strip().lower()
+
+
+def summarize_check_runs(check_runs: List[Dict], statuses: List[Dict],
+                         required_checks: Optional[List[str]] = None) -> Dict:
+    # Pure helper: decide green/pending/failing from raw API payloads. Fully testable offline.
+    wanted = [_normalize_check_name(c) for c in (required_checks or []) if c and c.strip()]
+
+    def _wanted(name: str) -> bool:
+        if not wanted:
+            return True
+        n = _normalize_check_name(name)
+        return any(w in n or n in w for w in wanted)
+
+    failed: List[str] = []
+    pending: List[str] = []
+    succeeded = 0
+    skipped = 0
+    total = 0
+    for run in check_runs or []:
+        name = str(run.get("name", "check"))
+        if not _wanted(name):
+            continue
+        total += 1
+        status = str(run.get("status", "")).lower()
+        conclusion = str(run.get("conclusion") or "").lower()
+        if status in ("queued", "in_progress", "waiting", "requested", "pending"):
+            pending.append(name)
+        elif conclusion in ("success", "skipped", "neutral"):
+            if conclusion == "skipped":
+                skipped += 1
+            else:
+                succeeded += 1
+        elif conclusion in ("", "null", "none"):
+            pending.append(name)
+        else:
+            failed.append(name)
+    for st in statuses or []:
+        context = str(st.get("context", "status"))
+        if not _wanted(context):
+            continue
+        total += 1
+        state = str(st.get("state", "")).lower()
+        if state == "success":
+            succeeded += 1
+        elif state in ("pending", ""):
+            pending.append(context)
+        else:
+            failed.append(context)
+    # dedupe preserving order
+    failed = list(dict.fromkeys(failed))
+    pending = list(dict.fromkeys(p for p in pending if p not in failed))
+    return {"total": total, "succeeded": succeeded, "failed": failed, "pending": pending, "skipped": skipped}
+
+
+def fetch_commit_checks(repository: str, token: str, sha: str,
+                        required_checks: Optional[List[str]] = None) -> Dict:
+    # Query Checks + Commit Status APIs for a head SHA. Returns summarize_check_runs dict.
+    import requests
+    headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
+    check_runs: List[Dict] = []
+    statuses: List[Dict] = []
+    try:
+        r = requests.get(
+            f"https://api.github.com/repos/{repository}/commits/{sha}/check-runs",
+            headers=headers, params={"per_page": "100"}, timeout=15,
+        )
+        if r.status_code == 200:
+            check_runs = (r.json().get("check_runs") or [])
+    except Exception:
+        pass
+    try:
+        r = requests.get(
+            f"https://api.github.com/repos/{repository}/commits/{sha}/status",
+            headers=headers, timeout=15,
+        )
+        if r.status_code == 200:
+            statuses = (r.json().get("statuses") or [])
+    except Exception:
+        pass
+    return summarize_check_runs(check_runs, statuses, required_checks)

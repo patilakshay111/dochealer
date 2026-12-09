@@ -15,6 +15,7 @@ from pr_manager import (
     get_github_context,
     resolve_diff_refs,
     should_auto_merge,
+    summarize_check_runs,
 )
 
 
@@ -90,3 +91,36 @@ def test_should_auto_merge_gate():
     assert should_auto_merge(mixed, [], True) is False
     assert should_auto_merge(high, flags, True) is False
     assert should_auto_merge([], [], True) is False
+
+
+def test_summarize_check_runs_green_pending_failing():
+    runs = [
+        {"name": "tests", "status": "completed", "conclusion": "success"},
+        {"name": "heal-docs", "status": "in_progress", "conclusion": None},
+    ]
+    s = summarize_check_runs(runs, [])
+    assert s["total"] == 2
+    assert s["succeeded"] == 1
+    assert s["pending"] == ["heal-docs"]
+    assert s["failed"] == []
+
+    runs_fail = [
+        {"name": "tests", "status": "completed", "conclusion": "failure"},
+    ]
+    s = summarize_check_runs(runs_fail, [])
+    assert s["failed"] == ["tests"]
+
+    # required_checks filter: only tests matters
+    runs_mixed = [
+        {"name": "tests", "status": "completed", "conclusion": "success"},
+        {"name": "flaky", "status": "completed", "conclusion": "failure"},
+    ]
+    s = summarize_check_runs(runs_mixed, [], required_checks=["tests"])
+    assert s["failed"] == []
+    assert s["succeeded"] == 1
+
+    # legacy commit statuses
+    s = summarize_check_runs([], [{"context": "tests", "state": "success"}])
+    assert s["succeeded"] == 1
+    s = summarize_check_runs([], [{"context": "tests", "state": "failure"}])
+    assert s["failed"] == ["tests"]

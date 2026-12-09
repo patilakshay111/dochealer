@@ -47,6 +47,14 @@ inputs:
     description: 'Merge method for auto-merge: squash | merge | rebase'
     required: false
     default: 'squash'
+  required_checks:
+    description: 'Comma-separated check names that must be green before merge (default: all checks)'
+    required: false
+    default: ''
+  wait_for_checks_timeout:
+    description: 'Seconds to wait for pending checks before auto-merge fallback (default: 0)'
+    required: false
+    default: '0'
 outputs:
   stale_sections_found:
     description: 'Number of stale doc sections detected'

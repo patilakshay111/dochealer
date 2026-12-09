@@ -19,6 +19,12 @@ fi
 if [ -n "$INPUT_MERGE_METHOD" ]; then
   export MERGE_METHOD="$INPUT_MERGE_METHOD"
 fi
+if [ -n "$INPUT_REQUIRED_CHECKS" ]; then
+  export REQUIRED_CHECKS="$INPUT_REQUIRED_CHECKS"
+fi
+if [ -n "$INPUT_WAIT_FOR_CHECKS_TIMEOUT" ]; then
+  export WAIT_FOR_CHECKS_TIMEOUT="$INPUT_WAIT_FOR_CHECKS_TIMEOUT"
+fi
 
 # Docker actions: user repo is at $GITHUB_WORKSPACE, action code is where this script lives
 ACTION_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -54,6 +60,12 @@ if [ "${INPUT_AUTO_MERGE_HIGH_CONFIDENCE:-false}" = "true" ]; then
 fi
 if [ -n "$INPUT_MERGE_METHOD" ]; then
   EXTRA_ARGS="$EXTRA_ARGS --merge-method $INPUT_MERGE_METHOD"
+fi
+if [ -n "$INPUT_REQUIRED_CHECKS" ]; then
+  EXTRA_ARGS="$EXTRA_ARGS --required-checks $INPUT_REQUIRED_CHECKS"
+fi
+if [ -n "$INPUT_WAIT_FOR_CHECKS_TIMEOUT" ]; then
+  EXTRA_ARGS="$EXTRA_ARGS --wait-for-checks $INPUT_WAIT_FOR_CHECKS_TIMEOUT"
 fi
 # shellcheck disable=SC2086
 exec python "$ACTION_DIR/main.py" --repo "$REPO_ARG" --docs "$DOCS_ARG" --apply --json-out /tmp/heal-summary.json $EXTRA_ARGS

@@ -12,6 +12,8 @@ on:
 
 jobs:
   heal-docs:
+    # Skip our own fix PRs to avoid loops: fix branches are docs/auto-fix-*
+    if: github.head_ref == '' || !startsWith(github.head_ref, 'docs/auto-fix-')
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -10,7 +10,7 @@ from dotenv import load_dotenv
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 
-from config import OPENAI_API_KEY, GITHUB_TOKEN, SLACK_WEBHOOK_URL, AUTO_MERGE_HIGH_CONFIDENCE, CONFIDENCE_THRESHOLD, MERGE_METHOD
+from config import OPENAI_API_KEY, GITHUB_TOKEN, SLACK_WEBHOOK_URL, AUTO_MERGE_HIGH_CONFIDENCE, CONFIDENCE_THRESHOLD, MERGE_METHOD, REQUIRED_CHECKS, WAIT_FOR_CHECKS_TIMEOUT
 from parser import CodeParser, CodeChunk
 from doc_parser import DocParser, DocSection
 from link_graph import LinkGraph
@@ -223,6 +223,10 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--auto-merge", action="store_true", help="Force auto-merge high-confidence fix PR (overrides env)")
     p.add_argument("--merge-method", default=os.getenv("MERGE_METHOD", "squash"),
                    choices=["squash", "merge", "rebase"], help="Merge method for auto-merge")
+    p.add_argument("--required-checks", default=os.getenv("REQUIRED_CHECKS", ""),
+                   help="Comma-separated check names that must be green (default: all checks)")
+    p.add_argument("--wait-for-checks", type=int, default=int(os.getenv("WAIT_FOR_CHECKS_TIMEOUT", "0") or "0"),
+                   help="Seconds to wait for pending checks before auto-merge fallback (default: 0)")
     return p.parse_args()
 
 
@@ -259,6 +263,8 @@ if __name__ == "__main__":
     pr_merged = False
     merge_method = args.merge_method or MERGE_METHOD
     auto_merge_enabled = bool(AUTO_MERGE_HIGH_CONFIDENCE or args.auto_merge)
+    required_checks = [c.strip() for c in (args.required_checks or "").split(",") if c.strip()] or REQUIRED_CHECKS
+    wait_seconds = int(args.wait_for_checks or 0)
     updated: List[str] = []
     ctx = get_github_context()
 
@@ -294,11 +300,15 @@ if __name__ == "__main__":
                     pr_created = True
                     print(f"Fix PR {'created' if is_new else 'updated'}: {pr_url}")
                     notify_slack(f"Self-healing docs fix PR: {pr_url}")
-                    # Auto-merge gate: only pure auto_fix_high batches, never drafts
+                    # Auto-merge gate: only pure auto_fix_high batches, never drafts, only when CI green
                     if args.pr_draft:
                         print("Auto-merge skipped: PR is draft.")
                     elif should_auto_merge(results["corrections"], results.get("flags", []), auto_merge_enabled):
-                        merged, merge_msg = try_auto_merge(repository, token, pr_number, merge_method)
+                        if required_checks:
+                            print(f"Required checks: {', '.join(required_checks)} (wait {wait_seconds}s)")
+                        merged, merge_msg = try_auto_merge(repository, token, pr_number, merge_method,
+                                                           required_checks=required_checks,
+                                                           wait_seconds=wait_seconds)
                         pr_merged = bool(merged)
                         print(f"Auto-merge: {merge_msg}")
                         if pr_merged:
@@ -348,6 +358,7 @@ if __name__ == "__main__":
                 "pr_merged": pr_merged,
                 "auto_merge_enabled": auto_merge_enabled,
                 "merge_method": merge_method,
+                "required_checks": required_checks,
             }
             Path(args.json_out).write_text(json.dumps(summary, indent=2), encoding="utf-8")
         except Exception as e:
