@@ -34,7 +34,7 @@ jobs:
         run: |
           pip install -r requirements.txt
 
-      - name: Run DocHealer (detect + comment on PR, Copilot-powered, no OpenAI key needed)
+      - name: Run DocHealer (auto-open fix PRs, Copilot-powered, no OpenAI key needed)
         env:
           LLM_PROVIDER: github-models
           LLM_MODEL: openai/gpt-4o-mini
@@ -43,8 +43,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CONFIDENCE_THRESHOLD: '0.75'
           AUTO_MERGE_HIGH_CONFIDENCE: 'false'
+          PR_BASE: ${{ github.head_ref }}
         run: |
-          python main.py --repo . --docs docs --comment-on-pr --log-level INFO --log-file heal-run.log --json-out heal-summary.json
+          python main.py --repo . --docs docs --apply --create-pr --comment-on-pr --log-level INFO --log-file heal-run.log --json-out heal-summary.json
           cat heal-summary.json || true
 
       - name: Upload heal summary + logs

@@ -330,8 +330,9 @@ if __name__ == "__main__":
                     except Exception as e:
                         log.warning("Fix PR creation failed: %s", e)
 
-    # Detect-only comment flow: post summary on the triggering PR, no branch
-    if args.comment_on_pr and not args.create_pr:
+    # Comment flow: post summary on the triggering PR when no fix PR was created
+    # (in --create-pr mode the report lives in the fix PR body instead)
+    if args.comment_on_pr and not pr_created:
         with gha_group("Post summary comment"):
             repository = ctx.get("repository")
             token = GITHUB_TOKEN
