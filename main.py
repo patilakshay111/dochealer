@@ -1,14 +1,16 @@
 # main.py: core orchestration for the self-healing docs pipeline
+import argparse
+import json
 import os
 import sys
 from pathlib import Path
-from typing import List, Dict
+from typing import List, Dict, Optional
 from dotenv import load_dotenv
 
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 
-from config import OPENAI_API_KEY, GITHUB_TOKEN, AUTO_MERGE_HIGH_CONFIDENCE
+from config import OPENAI_API_KEY, GITHUB_TOKEN, SLACK_WEBHOOK_URL, AUTO_MERGE_HIGH_CONFIDENCE, CONFIDENCE_THRESHOLD
 from parser import CodeParser, CodeChunk
 from doc_parser import DocParser, DocSection
 from link_graph import LinkGraph
@@ -16,8 +18,21 @@ from change_detector import ChangeDetector, CodeChange
 from repair_engine import RepairEngine, Correction
 
 
-def run_pipeline(repo_path: str = ".", docs_path: str = "docs") -> Dict:
+def resolve_docs_path(repo_path: str, docs_path: str) -> str:
+    # Allow docs_path to be relative to either CWD or repo_path
+    if Path(docs_path).exists():
+        return docs_path
+    candidate = str(Path(repo_path) / docs_path)
+    if Path(candidate).exists():
+        return candidate
+    return docs_path
+
+
+def run_pipeline(repo_path: str = ".", docs_path: str = "docs",
+                 base_ref: str = "HEAD~1", target_ref: str = "HEAD",
+                 persist_dir: str = ".chroma") -> Dict:
     # Run the full self-healing docs pipeline: parse, link, detect, repair
+    docs_path = resolve_docs_path(repo_path, docs_path)
     print("[1/5] Parsing codebase into semantic chunks...")
     code_parser = CodeParser(repo_path)
     chunks = code_parser.parse_codebase()
@@ -29,30 +44,56 @@ def run_pipeline(repo_path: str = ".", docs_path: str = "docs") -> Dict:
     print(f"    Found {len(sections)} doc sections")
 
     print("[3/5] Building code-to-docs link graph...")
-    link_graph = LinkGraph()
+    link_graph = LinkGraph(persist_dir=persist_dir)
     links = link_graph.build(chunks, sections)
     print(f"    Created {len(links)} links")
 
     print("[4/5] Detecting code changes from git diff...")
     detector = ChangeDetector(repo_path)
-    changes = detector.detect_changes()
+    changes = detector.detect_changes(base_ref=base_ref, target_ref=target_ref, chunks=chunks)
     print(f"    Found {len(changes)} meaningful changes")
 
     print("[5/5] Checking staleness and generating corrections...")
-    repair_engine = RepairEngine()
     all_corrections: List[Correction] = []
+    all_flags: List[Correction] = []
 
-    for change in changes:
-        affected_doc_ids = link_graph.find_affected_docs([change.file_path])
-        suspects = [s for s in sections if s.id in affected_doc_ids]
-        if not suspects:
-            continue
-        corrections = repair_engine.process_suspects(
-            suspects,
-            change.old_code or "",
-            change.new_code or "",
-        )
-        all_corrections.extend(corrections)
+    if not changes:
+        print("    No meaningful changes, skipping LLM checks.")
+    elif not any(link_graph.find_affected_docs(c.affected_chunks or [c.file_path]) for c in changes):
+        print("    Changes do not map to any documented code, skipping LLM checks.")
+    else:
+        try:
+            repair_engine = RepairEngine()
+        except Exception as e:
+            print(f"    Repair engine unavailable: {e}")
+            repair_engine = None
+        if repair_engine is not None:
+            for change in changes:
+                chunk_ids = change.affected_chunks or [change.file_path]
+                affected_doc_ids = link_graph.find_affected_docs(chunk_ids)
+                # fallback: also try raw file path
+                if not affected_doc_ids:
+                    affected_doc_ids = link_graph.find_affected_docs_by_file(change.file_path)
+                suspects = [s for s in sections if s.id in affected_doc_ids]
+                if not suspects:
+                    continue
+                try:
+                    corrections = repair_engine.process_suspects(
+                        suspects,
+                        change.old_code or "",
+                        change.new_code or "",
+                    )
+                except RuntimeError as e:
+                    print(f"    Skipping LLM repair: {e}")
+                    break
+                except Exception as e:
+                    print(f"    Repair failed for {change.file_path}: {e}")
+                    continue
+                for c in corrections:
+                    if c.correction_mode == "human_review":
+                        all_flags.append(c)
+                    else:
+                        all_corrections.append(c)
 
     return {
         "chunks": chunks,
@@ -60,7 +101,72 @@ def run_pipeline(repo_path: str = ".", docs_path: str = "docs") -> Dict:
         "links": links,
         "changes": changes,
         "corrections": all_corrections,
+        "flags": all_flags,
     }
+
+
+def apply_corrections(repo_path: str, docs_path: str, corrections: List[Correction]) -> List[str]:
+    # Write auto_fix corrections back into the markdown files, returns updated files
+    docs_base = Path(resolve_docs_path(repo_path, docs_path))
+    repo_base = Path(repo_path)
+    updated: List[str] = []
+    for correction in corrections:
+        if correction.correction_mode == "human_review":
+            continue
+        # doc_section_id is "<relative_file>::<heading path>"
+        if "::" not in correction.doc_section_id:
+            continue
+        rel_file, _ = correction.doc_section_id.split("::", 1)
+        target = docs_base / rel_file if not (docs_base / rel_file).exists() else (docs_base / rel_file)
+        candidates = [target, repo_base / rel_file, repo_base / docs_base.name / rel_file, Path(rel_file)]
+        written = False
+        for path in candidates:
+            try:
+                if path.exists() and path.is_file():
+                    original = path.read_text(encoding="utf-8")
+                    # Replace the original section body with corrected body
+                    if correction.original_content and correction.original_content.strip() in original:
+                        new_text = original.replace(
+                            correction.original_content.strip(),
+                            correction.corrected_content.strip(),
+                            1,
+                        )
+                    else:
+                        # Fallback: append a clearly-marked auto-fix block
+                        new_text = original.rstrip() + f"\n\n<!-- auto-fix:{correction.doc_section_id} -->\n{correction.corrected_content.strip()}\n"
+                    path.write_text(new_text, encoding="utf-8")
+                    updated.append(str(path))
+                    written = True
+                    break
+            except Exception:
+                continue
+        if not written:
+            print(f"    WARNING: could not apply {correction.doc_section_id} (file not found)")
+    return updated
+
+
+def write_github_outputs(corrections: List[Correction], flags: List[Correction], pr_created: bool) -> None:
+    # Expose action.yml outputs via $GITHUB_OUTPUT
+    output_file = os.getenv("GITHUB_OUTPUT")
+    if not output_file:
+        return
+    try:
+        with open(output_file, "a", encoding="utf-8") as f:
+            f.write(f"stale_sections_found={len(corrections) + len(flags)}\n")
+            f.write(f"corrections_generated={len(corrections)}\n")
+            f.write(f"pr_created={'true' if pr_created else 'false'}\n")
+    except Exception as e:
+        print(f"    WARNING: could not write GITHUB_OUTPUT: {e}")
+
+
+def notify_slack(summary: str) -> None:
+    if not SLACK_WEBHOOK_URL:
+        return
+    try:
+        import requests
+        requests.post(SLACK_WEBHOOK_URL, json={"text": summary}, timeout=10)
+    except Exception as e:
+        print(f"    WARNING: Slack notify failed: {e}")
 
 
 def print_results(results: Dict) -> None:
@@ -70,19 +176,70 @@ def print_results(results: Dict) -> None:
     print(f"Doc sections: {len(results['sections'])}")
     print(f"Links: {len(results['links'])}")
     print(f"Changes: {len(results['changes'])}")
-    print(f"Corrections: {len(results['corrections'])}")
+    print(f"Corrections (auto-fix): {len(results['corrections'])}")
+    print(f"Flags (human review): {len(results.get('flags', []))}")
 
     for correction in results["corrections"]:
         print(f"\n  Correction: {correction.doc_section_id}")
         print(f"    Mode: {correction.correction_mode}")
         print(f"    Confidence: {correction.confidence:.2f}")
+    for flag in results.get("flags", []):
+        print(f"\n  Needs review: {flag.doc_section_id} (confidence {flag.confidence:.2f})")
+
+
+def parse_args() -> argparse.Namespace:
+    p = argparse.ArgumentParser(description="Self-healing docs pipeline")
+    p.add_argument("--repo", default=os.getenv("REPO_PATH", "."), help="Path to codebase")
+    p.add_argument("--docs", default=os.getenv("DOCS_PATH", "docs"), help="Path to docs")
+    p.add_argument("--base", default=os.getenv("BASE_REF", "HEAD~1"))
+    p.add_argument("--target", default=os.getenv("TARGET_REF", "HEAD"))
+    p.add_argument("--persist-dir", default=os.getenv("CHROMA_PERSIST_DIR", ".chroma"))
+    p.add_argument("--apply", action="store_true", help="Write auto-fix corrections to docs files")
+    p.add_argument("--json-out", default="", help="Write results summary JSON to this file")
+    return p.parse_args()
 
 
 if __name__ == "__main__":
     load_dotenv()
-    if not OPENAI_API_KEY:
-        print("ERROR: OPENAI_API_KEY not set. Copy .env.example to .env and fill in your key.")
-        sys.exit(1)
+    args = parse_args()
 
-    results = run_pipeline()
+    if not OPENAI_API_KEY:
+        # Still allow parse/link/detect smoke runs; LLM step will be skipped
+        print("WARNING: OPENAI_API_KEY not set. LLM repair step will be skipped.")
+
+    results = run_pipeline(
+        repo_path=args.repo,
+        docs_path=args.docs,
+        base_ref=args.base,
+        target_ref=args.target,
+        persist_dir=args.persist_dir,
+    )
     print_results(results)
+
+    pr_created = False
+    if args.apply and results["corrections"]:
+        updated = apply_corrections(args.repo, args.docs, results["corrections"])
+        print(f"\nApplied {len(updated)} file updates: {updated}")
+        notify_slack(f"Self-healing docs: applied {len(updated)} corrections ({len(results['corrections'])} auto-fix, {len(results.get('flags', []))} need review).")
+
+    write_github_outputs(results["corrections"], results.get("flags", []), pr_created)
+
+    if args.json_out:
+        try:
+            summary = {
+                "chunks": len(results["chunks"]),
+                "sections": len(results["sections"]),
+                "links": len(results["links"]),
+                "changes": len(results["changes"]),
+                "corrections": [
+                    {"id": c.doc_section_id, "mode": c.correction_mode, "confidence": c.confidence}
+                    for c in results["corrections"]
+                ],
+                "flags": [
+                    {"id": c.doc_section_id, "mode": c.correction_mode, "confidence": c.confidence}
+                    for c in results.get("flags", [])
+                ],
+            }
+            Path(args.json_out).write_text(json.dumps(summary, indent=2), encoding="utf-8")
+        except Exception as e:
+            print(f"WARNING: could not write json-out: {e}")

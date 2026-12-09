@@ -1,9 +1,9 @@
 # repair_engine.py: uses LLMs to verify doc staleness and generate targeted corrections
-import os
+import json
 from typing import List, Dict, Optional, Tuple
 from pydantic import BaseModel
 from openai import OpenAI
-from config import OPENAI_API_KEY, CONFIDENCE_THRESHOLD, AUTO_MERGE_HIGH_CONFIDENCE
+from config import OPENAI_API_KEY, CONFIDENCE_THRESHOLD, AUTO_MERGE_HIGH_CONFIDENCE, LLM_MODEL
 from parser import CodeChunk
 from doc_parser import DocSection
 from link_graph import Link
@@ -26,65 +26,113 @@ class Correction(BaseModel):
     correction_mode: str
 
 
+def _parse_json_safely(raw: str) -> Dict:
+    # Strip markdown fences like ```json ... ``` before json.loads
+    text = (raw or "").strip()
+    if text.startswith("```"):
+        lines = text.split("\n")
+        # drop first fence and last fence
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip().startswith("```"):
+            lines = lines[:-1]
+        text = "\n".join(lines).strip()
+    try:
+        return json.loads(text)
+    except Exception:
+        return {}
+
+
 class RepairEngine:
     # Verifies staleness with an LLM and generates targeted corrections for doc sections
 
-    def __init__(self):
-        self.client = OpenAI(api_key=OPENAI_API_KEY)
+    def __init__(self, api_key: Optional[str] = None):
+        self.api_key = api_key or OPENAI_API_KEY
+        self._client: Optional[OpenAI] = None
+
+    @property
+    def client(self) -> OpenAI:
+        if self._client is None:
+            if not self.api_key:
+                raise RuntimeError("OPENAI_API_KEY is not set. Set it in .env or environment.")
+            self._client = OpenAI(api_key=self.api_key)
+        return self._client
+
+    def _chat(self, prompt: str, temperature: float = 0.0, json_mode: bool = False) -> str:
+        kwargs: Dict = {
+            "model": LLM_MODEL,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": temperature,
+        }
+        if json_mode:
+            # newer openai SDKs support response_format; fall back gracefully
+            try:
+                kwargs["response_format"] = {"type": "json_object"}
+            except Exception:
+                pass
+        response = self.client.chat.completions.create(**kwargs)
+        return response.choices[0].message.content or ""
 
     def check_staleness(self, old_code: str, new_code: str, doc_section: DocSection) -> StalenessCheck:
         # Ask the LLM whether the doc section is still accurate given the code change
-        prompt = f"""
-You are a documentation accuracy checker. Given the old code, new code, and a documentation section, determine if the documentation is still accurate.
+        prompt = f"""You are a documentation accuracy checker. Given the old code, new code, and a documentation section, determine if the documentation is still accurate.
 
 OLD CODE:
-{old_code}
+{old_code[:4000]}
 
 NEW CODE:
-{new_code}
+{new_code[:4000]}
 
 DOCUMENTATION SECTION ({doc_section.heading_path}):
-{doc_section.content}
+{doc_section.content[:4000]}
 
-CODE REFERENCES IN DOC: {', '.join(doc_section.code_references)}
+CODE REFERENCES IN DOC: {', '.join(doc_section.code_references[:20])}
 
-Respond with JSON:
-{{
-  "is_stale": true/false,
-  "confidence": 0.0 to 1.0,
-  "explanation": "brief explanation",
-  "specific_issues": ["issue1", "issue2"]
-}}
+Respond with JSON only, no markdown:
+{{"is_stale": true or false, "confidence": 0.0 to 1.0, "explanation": "brief explanation", "specific_issues": ["issue1"]}}
 """
-        response = self.client.chat.completions.create(
-            model="gpt-4o-mini",
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0,
-        )
-        content = response.choices[0].message.content or "{}"
-        import json
         try:
-            data = json.loads(content)
+            content = self._chat(prompt, temperature=0, json_mode=True)
+            data = _parse_json_safely(content)
         except Exception:
+            data = {"is_stale": False, "confidence": 0.0, "explanation": "llm error", "specific_issues": []}
+        if not data:
             data = {"is_stale": False, "confidence": 0.0, "explanation": "parse error", "specific_issues": []}
 
+        try:
+            confidence = float(data.get("confidence", 0.0))
+        except Exception:
+            confidence = 0.0
+        confidence = max(0.0, min(1.0, confidence))
+
+        issues = data.get("specific_issues", []) or []
+        if isinstance(issues, str):
+            issues = [issues]
+
         return StalenessCheck(
-            is_stale=data.get("is_stale", False),
-            confidence=float(data.get("confidence", 0.0)),
-            explanation=data.get("explanation", ""),
-            specific_issues=data.get("specific_issues", []),
+            is_stale=bool(data.get("is_stale", False)),
+            confidence=confidence,
+            explanation=str(data.get("explanation", "")),
+            specific_issues=[str(x) for x in issues],
         )
+
+    def _correction_mode(self, confidence: float) -> str:
+        # Distinct modes: high-confidence can auto-merge, medium needs PR review, low is flag-only
+        if confidence >= 0.85:
+            return "auto_fix_high" if AUTO_MERGE_HIGH_CONFIDENCE else "auto_fix"
+        if confidence >= CONFIDENCE_THRESHOLD:
+            return "auto_fix"
+        return "human_review"
 
     def generate_correction(self, doc_section: DocSection, new_code: str, staleness: StalenessCheck) -> Correction:
         # Rewrite only the stale parts of a doc section, preserving style and structure
-        prompt = f"""
-You are a documentation repair assistant. Rewrite only the stale parts of this documentation section based on the new code.
+        prompt = f"""You are a documentation repair assistant. Rewrite only the stale parts of this documentation section based on the new code.
 
 CURRENT DOC SECTION ({doc_section.heading_path}):
-{doc_section.content}
+{doc_section.content[:4000]}
 
 NEW CODE:
-{new_code}
+{new_code[:4000]}
 
 STALENESS DIAGNOSIS:
 {staleness.explanation}
@@ -94,76 +142,68 @@ Instructions:
 - Preserve the original style, tone, and structure
 - Only rewrite parts that are now inaccurate
 - Do NOT rewrite parts that are still accurate
-- Output only the corrected documentation section
+- Output only the corrected documentation section, no explanations
 
 Return the corrected content as plain text.
 """
-        response = self.client.chat.completions.create(
-            model="gpt-4o-mini",
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.1,
-        )
-        corrected_content = response.choices[0].message.content or doc_section.content
-
-        # Determine correction mode based on confidence
-        if staleness.confidence >= 0.85:
-            correction_mode = "auto_fix"
-        elif staleness.confidence >= CONFIDENCE_THRESHOLD:
-            correction_mode = "auto_fix"
-        else:
-            correction_mode = "human_review"
-
+        corrected_content = self._chat(prompt, temperature=0.1) or doc_section.content
         return Correction(
             doc_section_id=doc_section.id,
             original_content=doc_section.content,
-            corrected_content=corrected_content,
+            corrected_content=corrected_content.strip() or doc_section.content,
             confidence=staleness.confidence,
-            correction_mode=correction_mode,
+            correction_mode=self._correction_mode(staleness.confidence),
         )
 
     def validate_correction(self, doc_section: DocSection, correction: Correction, new_code: str) -> bool:
         # Second LLM pass to verify the correction is accurate and preserves correct parts
-        prompt = f"""
-You are a documentation quality gate. Check if the corrected documentation accurately describes the new code and preserves parts that were already correct.
+        # human_review items skip the strict gate - they are flags, not auto-fixes
+        if correction.correction_mode == "human_review":
+            return True
+        prompt = f"""You are a documentation quality gate. Check if the corrected documentation accurately describes the new code and preserves parts that were already correct.
 
 ORIGINAL DOC:
-{doc_section.content}
+{doc_section.content[:3000]}
 
 CORRECTED DOC:
-{correction.corrected_content}
+{correction.corrected_content[:3000]}
 
 NEW CODE:
-{new_code}
+{new_code[:3000]}
 
-Respond with JSON:
-{{
-  "accurate": true/false,
-  "preserved_correct_parts": true/false,
-  "style_consistent": true/false,
-  "passes_quality_gate": true/false
-}}
+Respond with JSON only, no markdown:
+{{"accurate": true or false, "preserved_correct_parts": true or false, "style_consistent": true or false, "passes_quality_gate": true or false}}
 """
-        response = self.client.chat.completions.create(
-            model="gpt-4o-mini",
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0,
-        )
-        content = response.choices[0].message.content or "{}"
-        import json
         try:
-            data = json.loads(content)
+            content = self._chat(prompt, temperature=0, json_mode=True)
+            data = _parse_json_safely(content)
         except Exception:
             return False
-
-        return data.get("passes_quality_gate", False)
+        if not data:
+            return False
+        return bool(data.get("passes_quality_gate", False))
 
     def process_suspects(self, suspects: List[DocSection], old_code: str, new_code: str) -> List[Correction]:
         # For each suspect doc section, check staleness and generate corrections if needed
+        # Both auto_fix AND human_review corrections are returned; caller routes by mode
         corrections: List[Correction] = []
         for section in suspects:
-            staleness = self.check_staleness(old_code, new_code, section)
-            if staleness.is_stale and staleness.confidence >= CONFIDENCE_THRESHOLD:
+            try:
+                staleness = self.check_staleness(old_code, new_code, section)
+            except Exception:
+                continue
+            if not staleness.is_stale:
+                continue
+            try:
                 correction = self.generate_correction(section, new_code, staleness)
+            except Exception:
+                continue
+            if correction.correction_mode == "human_review":
+                corrections.append(correction)
+                continue
+            try:
                 if self.validate_correction(section, correction, new_code):
                     corrections.append(correction)
+            except Exception:
+                continue
         return corrections

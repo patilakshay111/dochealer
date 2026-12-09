@@ -4,35 +4,60 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-# OpenAI API configuration
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
+
+def _get_env(*names: str, default: str = "") -> str:
+    # Supports both plain env vars and GitHub Docker-action INPUT_* vars
+    for name in names:
+        value = os.getenv(name)
+        if value not in (None, ""):
+            return value
+    return default
+
+
+# OpenAI API configuration (INPUT_OPENAI_API_KEY comes from action.yml)
+OPENAI_API_KEY = _get_env("INPUT_OPENAI_API_KEY", "OPENAI_API_KEY")
 
 # Slack webhook for alerts
-SLACK_WEBHOOK_URL = os.getenv("SLACK_WEBHOOK_URL")
+SLACK_WEBHOOK_URL = _get_env("INPUT_SLACK_WEBHOOK_URL", "SLACK_WEBHOOK_URL")
 
 # GitHub token for PR creation and diff parsing
-GITHUB_TOKEN = os.getenv("GITHUB_TOKEN")
+GITHUB_TOKEN = _get_env("INPUT_GITHUB_TOKEN", "GITHUB_TOKEN")
+
+# LLM model (override with LLM_MODEL env if needed)
+LLM_MODEL = _get_env("INPUT_LLM_MODEL", "LLM_MODEL", default="gpt-4o-mini")
+
+
+def _get_threshold() -> float:
+    raw = _get_env("INPUT_CONFIDENCE_THRESHOLD", "CONFIDENCE_THRESHOLD", default="0.75")
+    try:
+        value = float(raw)
+    except ValueError:
+        return 0.75
+    return max(0.0, min(1.0, value))
+
 
 # Confidence threshold for auto-fixing vs human review
-CONFIDENCE_THRESHOLD = float(os.getenv("CONFIDENCE_THRESHOLD", "0.75"))
+CONFIDENCE_THRESHOLD = _get_threshold()
 
 # Whether to auto-merge high-confidence fixes
-AUTO_MERGE_HIGH_CONFIDENCE = os.getenv("AUTO_MERGE_HIGH_CONFIDENCE", "false").lower() == "true"
+AUTO_MERGE_HIGH_CONFIDENCE = _get_env(
+    "INPUT_AUTO_MERGE_HIGH_CONFIDENCE", "AUTO_MERGE_HIGH_CONFIDENCE", default="false"
+).lower() == "true"
 
 # ChromaDB persistence directory for the code-to-docs link graph
-CHROMA_PERSIST_DIR = ".chroma"
+CHROMA_PERSIST_DIR = _get_env("CHROMA_PERSIST_DIR", default=".chroma")
 
 # Directories to skip when parsing the codebase
-SKIP_DIRS = {"__pycache__", ".git", ".venv", "venv", "node_modules", ".chroma"}
+SKIP_DIRS = {"__pycache__", ".git", ".venv", "venv", "node_modules", ".chroma", ".github", "dist", "build"}
 
-# File extensions to parse for code chunks
-CODE_EXTENSIONS = {".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".java"}
+# File extensions actually parsed (parser supports Python + TS/JS; keep in sync)
+CODE_EXTENSIONS = {".py", ".ts", ".tsx", ".js", ".jsx"}
 
 # Documentation file extensions
 DOC_EXTENSIONS = {".md", ".mdx", ".rst"}
 
 # Maximum number of characters per code chunk
-MAX_CHUNK_CHARS = 2000
+MAX_CHUNK_CHARS = int(_get_env("MAX_CHUNK_CHARS", default="2000") or "2000")
 
 # Similarity threshold for linking doc sections to code chunks via embeddings
-SIMILARITY_THRESHOLD = 0.7
+SIMILARITY_THRESHOLD = 0.35

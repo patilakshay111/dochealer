@@ -10,3 +10,6 @@ __pycache__/
 venv/
 node_modules/
 .DS_Store
+heal-summary.json
+.pytest_cache/
+__pycache__/

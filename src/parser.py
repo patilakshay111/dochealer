@@ -66,44 +66,42 @@ class CodeParser:
         # Extract functions, classes, and module-level docstrings from Python source
         chunks: List[CodeChunk] = []
         lines = source.split("\n")
+        seen_ids: set = set()
 
-        # Match function definitions
-        for match in re.finditer(r"^def\s+(\w+)\s*\([^)]*\):", source, re.MULTILINE):
-            name = match.group(1)
-            start_line = source[:match.start()].count("\n") + 1
-            end_line = self._find_block_end(lines, start_line - 1)
-            content = "\n".join(lines[start_line - 1:end_line])
+        def _add_chunk(chunk_id: str, file_path: str, element_type: str, name: str, content: str, start_line: int, end_line: int) -> None:
+            if len(content) > MAX_CHUNK_CHARS:
+                content = content[:MAX_CHUNK_CHARS]
             docstring = self._extract_docstring(content)
-            chunk_id = f"{file_path}::{name}"
+            unique_id = chunk_id
+            if unique_id in seen_ids:
+                unique_id = f"{chunk_id}:{start_line}"
+            seen_ids.add(unique_id)
             chunks.append(CodeChunk(
-                id=chunk_id,
+                id=unique_id,
                 file_path=file_path,
-                element_type="function",
+                element_type=element_type,
                 name=name,
                 content=content,
                 docstring=docstring,
                 line_start=start_line,
                 line_end=end_line,
             ))
+
+        # Match function definitions (including async and methods)
+        for match in re.finditer(r"^[ \t]*(?:async[ \t]+)?def[ \t]+(\w+)\s*\(", source, re.MULTILINE):
+            name = match.group(1)
+            start_line = source[:match.start()].count("\n") + 1
+            end_line = self._find_block_end(lines, start_line - 1)
+            content = "\n".join(lines[start_line - 1:end_line])
+            _add_chunk(f"{file_path}::{name}", file_path, "function", name, content, start_line, end_line)
 
         # Match class definitions
-        for match in re.finditer(r"^class\s+(\w+)", source, re.MULTILINE):
+        for match in re.finditer(r"^[ \t]*class[ \t]+(\w+)", source, re.MULTILINE):
             name = match.group(1)
             start_line = source[:match.start()].count("\n") + 1
             end_line = self._find_block_end(lines, start_line - 1)
             content = "\n".join(lines[start_line - 1:end_line])
-            docstring = self._extract_docstring(content)
-            chunk_id = f"{file_path}::{name}"
-            chunks.append(CodeChunk(
-                id=chunk_id,
-                file_path=file_path,
-                element_type="class",
-                name=name,
-                content=content,
-                docstring=docstring,
-                line_start=start_line,
-                line_end=end_line,
-            ))
+            _add_chunk(f"{file_path}::{name}", file_path, "class", name, content, start_line, end_line)
 
         return chunks
 
@@ -117,6 +115,8 @@ class CodeParser:
             start_line = source[:match.start()].count("\n") + 1
             end_line = self._find_block_end(lines, start_line - 1)
             content = "\n".join(lines[start_line - 1:end_line])
+            if len(content) > MAX_CHUNK_CHARS:
+                content = content[:MAX_CHUNK_CHARS]
             chunk_id = f"{file_path}::{name}"
             chunks.append(CodeChunk(
                 id=chunk_id,
@@ -133,6 +133,8 @@ class CodeParser:
             start_line = source[:match.start()].count("\n") + 1
             end_line = self._find_block_end(lines, start_line - 1)
             content = "\n".join(lines[start_line - 1:end_line])
+            if len(content) > MAX_CHUNK_CHARS:
+                content = content[:MAX_CHUNK_CHARS]
             chunk_id = f"{file_path}::{name}"
             chunks.append(CodeChunk(
                 id=chunk_id,

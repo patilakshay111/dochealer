@@ -1,0 +1,10 @@
+.git
+.chroma/
+__pycache__/
+*.pyc
+.env
+.venv/
+venv/
+.DS_Store
+heal-summary.json
+/tmp/

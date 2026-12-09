@@ -19,6 +19,14 @@ inputs:
     description: 'Whether to auto-merge high-confidence fixes'
     required: false
     default: 'false'
+  repo_path:
+    description: 'Path to codebase relative to checkout (default: .)'
+    required: false
+    default: '.'
+  docs_path:
+    description: 'Path to docs relative to checkout (default: docs)'
+    required: false
+    default: 'docs'
 outputs:
   stale_sections_found:
     description: 'Number of stale doc sections detected'

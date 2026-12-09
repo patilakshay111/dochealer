@@ -128,7 +128,7 @@ jobs:
           fetch-depth: 0
 
       - name: Self-Healing Docs
-        uses: YOUR_USERNAME/self-healing-docs@v0.1
+        uses: patilakshay111/Project-self-healing-docs-with-PR@v0.1
         with:
           openai_api_key: ${{ secrets.OPENAI_API_KEY }}
           slack_webhook_url: ${{ secrets.SLACK_WEBHOOK_URL }}
@@ -136,7 +136,7 @@ jobs:
           auto_merge_high_confidence: 'false'
 ```
 
-Replace `YOUR_USERNAME` with your GitHub username.
+Replace `patilakshay111/Project-self-healing-docs-with-PR` with your fork if you forked the repo.
 
 #### Required Secrets
 
@@ -164,7 +164,7 @@ git push origin v0.1
 Users can now install your action with:
 
 ```yaml
-- uses: YOUR_USERNAME/self-healing-docs@v0.1
+- uses: patilakshay111/Project-self-healing-docs-with-PR@v0.1
 ```
 
 ## Sample Documentation

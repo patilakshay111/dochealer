@@ -1,4 +1,5 @@
 # change_detector.py: parses git diffs and identifies meaningful code changes that affect docs
+import re
 import subprocess
 from pathlib import Path
 from typing import List, Dict, Set, Optional
@@ -96,7 +97,7 @@ class ChangeDetector:
         stripped = line.strip()
         return stripped == "" or stripped.startswith("#") or stripped.startswith("//") or stripped.startswith("/*") or stripped.startswith("*")
 
-    def detect_changes(self, base_ref: str = "HEAD~1", target_ref: str = "HEAD") -> List[CodeChange]:
+    def detect_changes(self, base_ref: str = "HEAD~1", target_ref: str = "HEAD", chunks: Optional[List[CodeChunk]] = None) -> List[CodeChange]:
         # Detect all meaningful code changes and map them to affected code chunks
         changed_files = self.get_changed_files(base_ref, target_ref)
         changes: List[CodeChange] = []
@@ -109,12 +110,27 @@ class ChangeDetector:
             added_lines = [l[1:] for l in diff.split("\n") if l.startswith("+") and not l.startswith("+++")]
             removed_lines = [l[1:] for l in diff.split("\n") if l.startswith("-") and not l.startswith("---")]
 
+            affected = self._map_file_to_chunks(file_path, chunks) if chunks else []
+
             changes.append(CodeChange(
                 file_path=file_path,
                 change_type="modified",
                 old_code="\n".join(removed_lines) if removed_lines else None,
                 new_code="\n".join(added_lines) if added_lines else None,
-                affected_chunks=[],
+                affected_chunks=affected,
             ))
 
         return changes
+
+    def _map_file_to_chunks(self, file_path: str, chunks: Optional[List[CodeChunk]]) -> List[str]:
+        # Map a changed file to the IDs of code chunks defined in it
+        # Handles relative vs absolute path differences with suffix matching
+        if not chunks:
+            return []
+        matched: List[str] = []
+        for chunk in chunks:
+            if chunk.file_path == file_path:
+                matched.append(chunk.id)
+            elif chunk.file_path.endswith(file_path) or file_path.endswith(chunk.file_path):
+                matched.append(chunk.id)
+        return matched

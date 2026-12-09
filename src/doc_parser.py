@@ -1,4 +1,5 @@
 # doc_parser.py: splits markdown documentation into sections by heading
+import os
 import re
 from pathlib import Path
 from typing import List, Dict, Optional
@@ -44,9 +45,10 @@ class DocParser:
 
     def parse_file(self, file_path: Path) -> List[DocSection]:
         # Parse a single markdown file into sections by heading
-        import os
-
-        relative_path = str(file_path.relative_to(self.root_dir))
+        try:
+            relative_path = str(file_path.relative_to(self.root_dir))
+        except ValueError:
+            relative_path = file_path.name
         try:
             with open(file_path, "r", encoding="utf-8") as f:
                 content = f.read()
@@ -93,16 +95,18 @@ class DocParser:
         return sections
 
     def _build_heading_path(self, content: str, pos: int, level: int, prior_matches: List) -> str:
-        # Construct a dotted heading path like "Configuration > Environment Variables"
-        path_parts = []
+        # Construct a hierarchical heading path like "Configuration > Environment Variables"
+        # Maintains a proper level stack so sibling H2s don't accumulate unrelated H3s
+        stack: List[tuple] = []
         for m in prior_matches:
             m_level = len(m.group(1))
             m_text = m.group(2).strip()
-            if m_level <= level:
-                path_parts.append(m_text)
-        if not path_parts:
-            path_parts.append("root")
-        return " > ".join(path_parts)
+            while stack and stack[-1][0] >= m_level:
+                stack.pop()
+            stack.append((m_level, m_text))
+        if not stack:
+            return "root"
+        return " > ".join(text for _, text in stack)
 
     def _extract_code_references(self, content: str) -> List[str]:
         # Extract function names, class names, config keys, and CLI commands mentioned in docs
