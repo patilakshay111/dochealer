@@ -271,11 +271,14 @@ def _correction_mode_of(c) -> str:
 
 def should_auto_merge(corrections, flags, auto_merge_enabled: bool) -> bool:
     # Gate: only pure high-confidence batches auto-merge. Any human_review flag blocks it.
+    # Batches larger than 10 are never auto-merged (needs a human to split the review).
     if not auto_merge_enabled:
         return False
     if not corrections:
         return False
     if flags:
+        return False
+    if len(corrections) > 10:
         return False
     return all(_correction_mode_of(c) == "auto_fix_high" for c in corrections)
 

@@ -41,7 +41,7 @@ Expected: `contexts` contains `tests` (the job name in `.github/workflows/ci.yml
 
 ## 3. How the bot respects it
 
-- `main.py --auto-merge` calls `should_auto_merge()` first: only pure
+- `main.py --auto-merge` calls `should_auto_merge` first: only pure
   `auto_fix_high` batches with zero `human_review` flags proceed.
 - `try_auto_merge()` then:
   1. Fetches Checks + Commit Status for the fix-PR head SHA
