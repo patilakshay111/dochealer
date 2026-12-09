@@ -109,7 +109,9 @@ Respond with JSON only, no markdown:
         try:
             content = self._chat(prompt, temperature=0, json_mode=True)
             data = _parse_json_safely(content)
-        except Exception:
+        except Exception as e:
+            log.warning("LLM staleness call failed (%s/%s): %s",
+                        self.provider, self.model, str(e)[:300])
             data = {"is_stale": False, "confidence": 0.0, "explanation": "llm error", "specific_issues": []}
         if not data:
             data = {"is_stale": False, "confidence": 0.0, "explanation": "parse error", "specific_issues": []}
