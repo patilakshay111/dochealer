@@ -4,9 +4,12 @@ from typing import List, Dict, Optional, Tuple
 from pydantic import BaseModel
 from openai import OpenAI
 from config import CONFIDENCE_THRESHOLD, AUTO_MERGE_HIGH_CONFIDENCE, resolve_llm
+from logutil import get_logger
 from parser import CodeChunk
 from doc_parser import DocSection
 from link_graph import Link
+
+log = get_logger("repair")
 
 
 class StalenessCheck(BaseModel):
@@ -199,16 +202,22 @@ Respond with JSON only, no markdown:
         # For each suspect doc section, check staleness and generate corrections if needed
         # Both auto_fix AND human_review corrections are returned; caller routes by mode
         corrections: List[Correction] = []
+        log.info("Checking %d suspect doc sections for staleness...", len(suspects))
         for section in suspects:
             try:
                 staleness = self.check_staleness(old_code, new_code, section)
-            except Exception:
+            except Exception as e:
+                log.warning("Staleness check failed for %s: %s", section.doc_section_id if hasattr(section, "doc_section_id") else section.id, e)
                 continue
+            sid = section.id
+            log.info("Verdict %s: stale=%s confidence=%.2f (%s)",
+                     sid, staleness.is_stale, staleness.confidence, staleness.explanation[:160])
             if not staleness.is_stale:
                 continue
             try:
                 correction = self.generate_correction(section, new_code, staleness)
-            except Exception:
+            except Exception as e:
+                log.warning("Correction generation failed for %s: %s", sid, e)
                 continue
             if correction.correction_mode == "human_review":
                 corrections.append(correction)

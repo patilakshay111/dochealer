@@ -90,6 +90,7 @@ def run_pipeline(repo_path: str = ".", docs_path: str = "docs",
                 if not affected_doc_ids:
                     affected_doc_ids = link_graph.find_affected_docs_by_file(change.file_path)
                 suspects = [s for s in sections if s.id in affected_doc_ids]
+                log.info("Change %s maps to %d suspect doc sections", change.file_path, len(suspects))
                 if not suspects:
                     continue
                 try:
