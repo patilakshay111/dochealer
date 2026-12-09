@@ -40,13 +40,15 @@ jobs:
 
       - name: Smoke run (parse/link/detect, no LLM key)
         run: |
-          python main.py --repo . --docs docs --json-out heal-summary.json || true
+          python main.py --repo . --docs docs --log-level INFO --log-file heal-run.log --json-out heal-summary.json || true
           cat heal-summary.json || true
 
-      - name: Upload heal summary
+      - name: Upload heal summary + logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: heal-summary-ci
-          path: heal-summary.json
+          path: |
+            heal-summary.json
+            heal-run.log
           if-no-files-found: ignore

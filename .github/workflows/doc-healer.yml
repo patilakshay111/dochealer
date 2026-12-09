@@ -44,13 +44,15 @@ jobs:
           CONFIDENCE_THRESHOLD: '0.75'
           AUTO_MERGE_HIGH_CONFIDENCE: 'false'
         run: |
-          python main.py --repo . --docs docs --comment-on-pr --json-out heal-summary.json
+          python main.py --repo . --docs docs --comment-on-pr --log-level INFO --log-file heal-run.log --json-out heal-summary.json
           cat heal-summary.json || true
 
-      - name: Upload heal summary
+      - name: Upload heal summary + logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: heal-summary
-          path: heal-summary.json
+          path: |
+            heal-summary.json
+            heal-run.log
           if-no-files-found: ignore

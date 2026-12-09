@@ -12,7 +12,7 @@ from dotenv import load_dotenv
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 
 from config import GITHUB_TOKEN, SLACK_WEBHOOK_URL, AUTO_MERGE_HIGH_CONFIDENCE, CONFIDENCE_THRESHOLD, MERGE_METHOD, REQUIRED_CHECKS, WAIT_FOR_CHECKS_TIMEOUT, LOG_LEVEL, LOG_FILE, resolve_llm
-from logutil import setup_logging, get_logger
+from logutil import setup_logging, get_logger, gha_group
 
 log = get_logger("pipeline")
 from parser import CodeParser, CodeChunk
@@ -47,25 +47,25 @@ def run_pipeline(repo_path: str = ".", docs_path: str = "docs",
                  persist_dir: str = ".chroma") -> Dict:
     # Run the full self-healing docs pipeline: parse, link, detect, repair
     docs_path = resolve_docs_path(repo_path, docs_path)
-    log.info("[1/5] Parsing codebase into semantic chunks...")
-    code_parser = CodeParser(repo_path)
-    chunks = code_parser.parse_codebase()
-    log.info("Found %d code chunks", len(chunks))
+    with gha_group("[1/5] Parse codebase into semantic chunks"):
+        code_parser = CodeParser(repo_path)
+        chunks = code_parser.parse_codebase()
+        log.info("Found %d code chunks", len(chunks))
 
-    log.info("[2/5] Parsing documentation into sections...")
-    doc_parser = DocParser(docs_path)
-    sections = doc_parser.parse_docs()
-    log.info("Found %d doc sections", len(sections))
+    with gha_group("[2/5] Parse documentation into sections"):
+        doc_parser = DocParser(docs_path)
+        sections = doc_parser.parse_docs()
+        log.info("Found %d doc sections", len(sections))
 
-    log.info("[3/5] Building code-to-docs link graph...")
-    link_graph = LinkGraph(persist_dir=persist_dir)
-    links = link_graph.build(chunks, sections)
-    log.info("Created %d links", len(links))
+    with gha_group("[3/5] Build code-to-docs link graph"):
+        link_graph = LinkGraph(persist_dir=persist_dir)
+        links = link_graph.build(chunks, sections)
+        log.info("Created %d links", len(links))
 
-    log.info("[4/5] Detecting code changes from git diff...")
-    detector = ChangeDetector(repo_path)
-    changes = detector.detect_changes(base_ref=base_ref, target_ref=target_ref, chunks=chunks)
-    log.info("Found %d meaningful changes", len(changes))
+    with gha_group("[4/5] Detect code changes from git diff"):
+        detector = ChangeDetector(repo_path)
+        changes = detector.detect_changes(base_ref=base_ref, target_ref=target_ref, chunks=chunks)
+        log.info("Found %d meaningful changes", len(changes))
 
     log.info("[5/5] Checking staleness and generating corrections...")
     all_corrections: List[Correction] = []
@@ -279,69 +279,72 @@ if __name__ == "__main__":
     ctx = get_github_context()
 
     if args.apply and results["corrections"]:
-        updated = apply_corrections(args.repo, args.docs, results["corrections"])
-        log.info("Applied %d file updates: %s", len(updated), updated)
-        notify_slack(f"DocHealer: applied {len(updated)} corrections ({len(results['corrections'])} auto-fix, {len(results.get('flags', []))} need review).")
+        with gha_group("Apply corrections to docs files"):
+            updated = apply_corrections(args.repo, args.docs, results["corrections"])
+            log.info("Applied %d file updates: %s", len(updated), updated)
+            notify_slack(f"DocHealer: applied {len(updated)} corrections ({len(results['corrections'])} auto-fix, {len(results.get('flags', []))} need review).")
 
     # Fix-PR flow: commit pushed files and open/update a PR
     if args.create_pr and updated:
-        repository = ctx.get("repository") or os.getenv("INPUT_REPOSITORY", "")
-        token = GITHUB_TOKEN
-        if not repository:
-            log.warning("--create-pr skipped: GITHUB_REPOSITORY not set.")
-        elif not token:
-            log.warning("--create-pr skipped: GITHUB_TOKEN not set (committed locally only).")
-        else:
-            base_branch = args.pr_base or ctx.get("base_ref") or "main"
-            short_sha = (ctx.get("sha") or "local")[:7]
-            head_branch = args.pr_branch or f"docs/auto-fix-{short_sha}"
-            ok, msg = create_branch_commit_push(
-                args.repo, head_branch, updated,
-                f"{args.pr_title} ({len(updated)} files)", token, repository,
-            )
-            log.info("Git publish: %s (branch=%s)", msg, head_branch)
-            if ok or "nothing to commit" not in msg:
-                try:
-                    body = build_summary_body(results, updated_files=updated)
-                    pr_number, pr_url, is_new = create_or_update_fix_pr(
-                        repository, token, head_branch, base_branch,
-                        args.pr_title, body, draft=args.pr_draft,
-                    )
-                    pr_created = True
-                    log.info("Fix PR %s: %s", 'created' if is_new else 'updated', pr_url)
-                    notify_slack(f"DocHealer fix PR: {pr_url}")
-                    # Auto-merge gate: only pure auto_fix_high batches, never drafts, only when CI green
-                    if args.pr_draft:
-                        log.info("Auto-merge skipped: PR is draft.")
-                    elif should_auto_merge(results["corrections"], results.get("flags", []), auto_merge_enabled):
-                        if required_checks:
-                            log.info("Required checks: %s (wait %ss)", ', '.join(required_checks), wait_seconds)
-                        merged, merge_msg = try_auto_merge(repository, token, pr_number, merge_method,
-                                                           required_checks=required_checks,
-                                                           wait_seconds=wait_seconds)
-                        pr_merged = bool(merged)
-                        log.info("Auto-merge: %s", merge_msg)
-                        if pr_merged:
-                            notify_slack(f"DocHealer auto-merged: {pr_url} ({merge_msg})")
-                    elif auto_merge_enabled:
-                        log.info("Auto-merge skipped: batch is not pure auto_fix_high (has human_review/low-confidence items).")
-                except Exception as e:
-                    log.warning("Fix PR creation failed: %s", e)
+        with gha_group("Publish fix PR"):
+            repository = ctx.get("repository") or os.getenv("INPUT_REPOSITORY", "")
+            token = GITHUB_TOKEN
+            if not repository:
+                log.warning("--create-pr skipped: GITHUB_REPOSITORY not set.")
+            elif not token:
+                log.warning("--create-pr skipped: GITHUB_TOKEN not set (committed locally only).")
+            else:
+                base_branch = args.pr_base or ctx.get("base_ref") or "main"
+                short_sha = (ctx.get("sha") or "local")[:7]
+                head_branch = args.pr_branch or f"docs/auto-fix-{short_sha}"
+                ok, msg = create_branch_commit_push(
+                    args.repo, head_branch, updated,
+                    f"{args.pr_title} ({len(updated)} files)", token, repository,
+                )
+                log.info("Git publish: %s (branch=%s)", msg, head_branch)
+                if ok or "nothing to commit" not in msg:
+                    try:
+                        body = build_summary_body(results, updated_files=updated)
+                        pr_number, pr_url, is_new = create_or_update_fix_pr(
+                            repository, token, head_branch, base_branch,
+                            args.pr_title, body, draft=args.pr_draft,
+                        )
+                        pr_created = True
+                        log.info("Fix PR %s: %s", 'created' if is_new else 'updated', pr_url)
+                        notify_slack(f"DocHealer fix PR: {pr_url}")
+                        # Auto-merge gate: only pure auto_fix_high batches, never drafts, only when CI green
+                        if args.pr_draft:
+                            log.info("Auto-merge skipped: PR is draft.")
+                        elif should_auto_merge(results["corrections"], results.get("flags", []), auto_merge_enabled):
+                            if required_checks:
+                                log.info("Required checks: %s (wait %ss)", ', '.join(required_checks), wait_seconds)
+                            merged, merge_msg = try_auto_merge(repository, token, pr_number, merge_method,
+                                                               required_checks=required_checks,
+                                                               wait_seconds=wait_seconds)
+                            pr_merged = bool(merged)
+                            log.info("Auto-merge: %s", merge_msg)
+                            if pr_merged:
+                                notify_slack(f"DocHealer auto-merged: {pr_url} ({merge_msg})")
+                        elif auto_merge_enabled:
+                            log.info("Auto-merge skipped: batch is not pure auto_fix_high (has human_review/low-confidence items).")
+                    except Exception as e:
+                        log.warning("Fix PR creation failed: %s", e)
 
     # Detect-only comment flow: post summary on the triggering PR, no branch
     if args.comment_on_pr and not args.create_pr:
-        repository = ctx.get("repository")
-        token = GITHUB_TOKEN
-        pr_no = ctx.get("pr_number")
-        if not repository or not token or not pr_no:
-            log.warning("--comment-on-pr skipped: need GITHUB_REPOSITORY + GITHUB_TOKEN + PR event.")
-        else:
-            try:
-                body = build_summary_body(results, updated_files=updated or None)
-                post_comment_on_pr(repository, token, int(pr_no), body)
-                log.info("Posted summary comment on PR #%s", pr_no)
-            except Exception as e:
-                log.warning("PR comment failed: %s", e)
+        with gha_group("Post summary comment"):
+            repository = ctx.get("repository")
+            token = GITHUB_TOKEN
+            pr_no = ctx.get("pr_number")
+            if not repository or not token or not pr_no:
+                log.warning("--comment-on-pr skipped: need GITHUB_REPOSITORY + GITHUB_TOKEN + PR event.")
+            else:
+                try:
+                    body = build_summary_body(results, updated_files=updated or None)
+                    post_comment_on_pr(repository, token, int(pr_no), body)
+                    log.info("Posted summary comment on PR #%s", pr_no)
+                except Exception as e:
+                    log.warning("PR comment failed: %s", e)
 
     write_github_outputs(results["corrections"], results.get("flags", []), pr_created,
                          pr_number=pr_number, pr_url=pr_url, pr_merged=pr_merged)
