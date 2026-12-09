@@ -124,6 +124,7 @@ CODE REFERENCES IN DOC: {', '.join(doc_section.code_references[:20])}
 Respond with JSON only, no markdown:
 {{"is_stale": true or false, "confidence": 0.0 to 1.0, "explanation": "brief explanation", "specific_issues": ["issue1"]}}
 """
+        content = ""
         try:
             content = self._chat(prompt, temperature=0, json_mode=True)
             data = _parse_json_safely(content)
@@ -132,6 +133,7 @@ Respond with JSON only, no markdown:
                         self.provider, self.model, str(e)[:300])
             data = {"is_stale": False, "confidence": 0.0, "explanation": "llm error", "specific_issues": []}
         if not data:
+            log.info("LLM returned non-JSON (preview %.150r); treating as not-stale", content[:150])
             data = {"is_stale": False, "confidence": 0.0, "explanation": "parse error", "specific_issues": []}
 
         try:

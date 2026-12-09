@@ -45,10 +45,10 @@ jobs:
           AUTO_MERGE_HIGH_CONFIDENCE: 'false'
           PR_BASE: ${{ github.head_ref }}
         run: |
-          python main.py --repo . --docs docs --apply --create-pr --comment-on-pr --log-level DEBUG --log-file heal-run.log --json-out heal-summary.json
+          python main.py --repo . --docs docs --apply --create-pr --comment-on-pr --log-level INFO --log-file heal-run.log --json-out heal-summary.json
           cat heal-summary.json || true
 
-      - name: Upload heal summary + logs (debug run)
+      - name: Upload heal summary + logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
