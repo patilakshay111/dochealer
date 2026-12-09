@@ -56,7 +56,8 @@ def setup_logging(level: str = "INFO", log_file: str = "") -> logging.Logger:
 
 
 def get_logger(name: str) -> logging.Logger:
-    return logging.getLogger(f"dochealer.{name}")
+    # Child logger so file/console output shows the area (pipeline, repair, checks)
+    return logging.getLogger("dochealer." + name)
 
 
 @contextmanager
