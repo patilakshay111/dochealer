@@ -10,7 +10,7 @@ from dotenv import load_dotenv
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 
-from config import OPENAI_API_KEY, GITHUB_TOKEN, SLACK_WEBHOOK_URL, AUTO_MERGE_HIGH_CONFIDENCE, CONFIDENCE_THRESHOLD
+from config import OPENAI_API_KEY, GITHUB_TOKEN, SLACK_WEBHOOK_URL, AUTO_MERGE_HIGH_CONFIDENCE, CONFIDENCE_THRESHOLD, MERGE_METHOD
 from parser import CodeParser, CodeChunk
 from doc_parser import DocParser, DocSection
 from link_graph import LinkGraph
@@ -23,6 +23,8 @@ from pr_manager import (
     create_branch_commit_push,
     create_or_update_fix_pr,
     post_comment_on_pr,
+    should_auto_merge,
+    try_auto_merge,
 )
 
 
@@ -154,7 +156,8 @@ def apply_corrections(repo_path: str, docs_path: str, corrections: List[Correcti
 
 
 def write_github_outputs(corrections: List[Correction], flags: List[Correction], pr_created: bool,
-                         pr_number: Optional[int] = None, pr_url: Optional[str] = None) -> None:
+                         pr_number: Optional[int] = None, pr_url: Optional[str] = None,
+                         pr_merged: bool = False) -> None:
     # Expose action.yml outputs via $GITHUB_OUTPUT
     output_file = os.getenv("GITHUB_OUTPUT")
     if not output_file:
@@ -169,6 +172,7 @@ def write_github_outputs(corrections: List[Correction], flags: List[Correction],
             if pr_url:
                 # GITHUB_OUTPUT multiline-safe (URL has no newlines)
                 f.write(f"pr_url={pr_url}\n")
+            f.write(f"pr_merged={'true' if pr_merged else 'false'}\n")
     except Exception as e:
         print(f"    WARNING: could not write GITHUB_OUTPUT: {e}")
 
@@ -216,6 +220,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--pr-branch", default=os.getenv("PR_BRANCH", ""), help="Head branch for fix PR (default: auto-generated)")
     p.add_argument("--pr-title", default=os.getenv("PR_TITLE", "docs: auto-heal stale documentation"))
     p.add_argument("--pr-draft", action="store_true", help="Open fix PR as draft")
+    p.add_argument("--auto-merge", action="store_true", help="Force auto-merge high-confidence fix PR (overrides env)")
+    p.add_argument("--merge-method", default=os.getenv("MERGE_METHOD", "squash"),
+                   choices=["squash", "merge", "rebase"], help="Merge method for auto-merge")
     return p.parse_args()
 
 
@@ -249,6 +256,9 @@ if __name__ == "__main__":
     pr_created = False
     pr_number: Optional[int] = None
     pr_url: Optional[str] = None
+    pr_merged = False
+    merge_method = args.merge_method or MERGE_METHOD
+    auto_merge_enabled = bool(AUTO_MERGE_HIGH_CONFIDENCE or args.auto_merge)
     updated: List[str] = []
     ctx = get_github_context()
 
@@ -284,6 +294,17 @@ if __name__ == "__main__":
                     pr_created = True
                     print(f"Fix PR {'created' if is_new else 'updated'}: {pr_url}")
                     notify_slack(f"Self-healing docs fix PR: {pr_url}")
+                    # Auto-merge gate: only pure auto_fix_high batches, never drafts
+                    if args.pr_draft:
+                        print("Auto-merge skipped: PR is draft.")
+                    elif should_auto_merge(results["corrections"], results.get("flags", []), auto_merge_enabled):
+                        merged, merge_msg = try_auto_merge(repository, token, pr_number, merge_method)
+                        pr_merged = bool(merged)
+                        print(f"Auto-merge: {merge_msg}")
+                        if pr_merged:
+                            notify_slack(f"Self-healing docs auto-merged: {pr_url} ({merge_msg})")
+                    elif auto_merge_enabled:
+                        print("Auto-merge skipped: batch is not pure auto_fix_high (has human_review/low-confidence items).")
                 except Exception as e:
                     print(f"WARNING: fix PR creation failed: {e}")
 
@@ -303,7 +324,7 @@ if __name__ == "__main__":
                 print(f"WARNING: PR comment failed: {e}")
 
     write_github_outputs(results["corrections"], results.get("flags", []), pr_created,
-                         pr_number=pr_number, pr_url=pr_url)
+                         pr_number=pr_number, pr_url=pr_url, pr_merged=pr_merged)
 
     if args.json_out:
         try:
@@ -324,6 +345,9 @@ if __name__ == "__main__":
                 "pr_created": pr_created,
                 "pr_number": pr_number,
                 "pr_url": pr_url,
+                "pr_merged": pr_merged,
+                "auto_merge_enabled": auto_merge_enabled,
+                "merge_method": merge_method,
             }
             Path(args.json_out).write_text(json.dumps(summary, indent=2), encoding="utf-8")
         except Exception as e:

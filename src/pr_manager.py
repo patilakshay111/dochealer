@@ -258,3 +258,92 @@ def post_comment_on_pr(repository: str, token: str, pr_number: int, body: str) -
     pr = repo.get_pull(int(pr_number))
     pr.create_issue_comment(body)
     return True
+
+
+def _correction_mode_of(c) -> str:
+    try:
+        return c.correction_mode
+    except AttributeError:
+        if isinstance(c, dict):
+            return c.get("correction_mode", "")
+        return ""
+
+
+def should_auto_merge(corrections, flags, auto_merge_enabled: bool) -> bool:
+    # Gate: only pure high-confidence batches auto-merge. Any human_review flag blocks it.
+    if not auto_merge_enabled:
+        return False
+    if not corrections:
+        return False
+    if flags:
+        return False
+    return all(_correction_mode_of(c) == "auto_fix_high" for c in corrections)
+
+
+def try_auto_merge(repository: str, token: str, pr_number: int,
+                   merge_method: str = "squash") -> Tuple[bool, str]:
+    # Try immediate squash merge when clean, else enable GitHub auto-merge (GraphQL).
+    # Returns (merged_or_enabled, message). Never raises.
+    import time
+
+    method = (merge_method or "squash").strip().lower()
+    if method not in ("squash", "merge", "rebase"):
+        method = "squash"
+    try:
+        g = _github_client(token)
+        repo = g.get_repo(repository)
+        pr = repo.get_pull(int(pr_number))
+        if getattr(pr, "merged", False):
+            return True, "already merged"
+        if getattr(pr, "draft", False):
+            return False, "skipped: PR is draft"
+        # Refresh mergeable state (GitHub computes it async)
+        mergeable_state = getattr(pr, "mergeable_state", None)
+        for _ in range(3):
+            if mergeable_state not in (None, "unknown"):
+                break
+            time.sleep(2)
+            try:
+                pr = repo.get_pull(int(pr_number))
+                mergeable_state = getattr(pr, "mergeable_state", None)
+            except Exception:
+                break
+        if mergeable_state == "clean":
+            try:
+                pr.merge(merge_method=method, commit_title=f"docs: auto-merge high-confidence fixes (#{pr_number})")
+                return True, f"merged via {method}"
+            except Exception as e:
+                # fall through to auto-merge request
+                last_err = str(e)
+            else:
+                last_err = ""
+        else:
+            last_err = f"mergeable_state={mergeable_state}"
+        # Fallback: enable auto-merge so it merges once checks pass
+        node_id = None
+        try:
+            node_id = pr.raw_data.get("node_id")
+        except Exception:
+            node_id = None
+        if not node_id:
+            return False, f"not mergeable yet ({last_err}), node_id unavailable"
+        import requests
+        gql_method = {"squash": "SQUASH", "merge": "MERGE", "rebase": "REBASE"}[method]
+        query = (
+            "mutation($prId:ID!, $method:PullRequestMergeMethod!) {"
+            " enablePullRequestAutoMerge(input:{pullRequestId:$prId, mergeMethod:$method}) {"
+            " pullRequest { number autoMergeRequest { enabledAt } } } }"
+        )
+        resp = requests.post(
+            "https://api.github.com/graphql",
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
+            json={"query": query, "variables": {"prId": node_id, "method": gql_method}},
+            timeout=15,
+        )
+        data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+        if resp.status_code == 200 and data.get("data", {}).get("enablePullRequestAutoMerge"):
+            return True, f"auto-merge enabled ({method}, state={mergeable_state})"
+        err = (data.get("errors") or [{}])[0].get("message", resp.text[:300])
+        return False, f"auto-merge not enabled ({mergeable_state}): {err}"
+    except Exception as e:
+        return False, f"auto-merge failed: {e}"

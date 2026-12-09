@@ -43,6 +43,10 @@ inputs:
     description: 'Head branch for the fix PR (default: docs/auto-fix-<sha>)'
     required: false
     default: ''
+  merge_method:
+    description: 'Merge method for auto-merge: squash | merge | rebase'
+    required: false
+    default: 'squash'
 outputs:
   stale_sections_found:
     description: 'Number of stale doc sections detected'
@@ -54,6 +58,8 @@ outputs:
     description: 'Fix PR number (if created)'
   pr_url:
     description: 'Fix PR URL (if created)'
+  pr_merged:
+    description: 'Whether the fix PR was merged or auto-merge enabled (true/false)'
 runs:
   using: 'docker'
   image: 'Dockerfile'

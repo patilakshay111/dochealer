@@ -14,6 +14,7 @@ from pr_manager import (
     create_branch_commit_push,
     get_github_context,
     resolve_diff_refs,
+    should_auto_merge,
 )
 
 
@@ -72,3 +73,20 @@ def test_github_context_and_diff_refs_offline():
         assert ctx["pr_number"] is None
         base, target = resolve_diff_refs(tmp, "HEAD", "HEAD")
         assert base == "HEAD" and target == "HEAD"
+
+
+def test_should_auto_merge_gate():
+    high = [
+        {"doc_section_id": "a", "correction_mode": "auto_fix_high", "confidence": 0.95},
+        {"doc_section_id": "b", "correction_mode": "auto_fix_high", "confidence": 0.9},
+    ]
+    mixed = [
+        {"doc_section_id": "a", "correction_mode": "auto_fix_high", "confidence": 0.95},
+        {"doc_section_id": "b", "correction_mode": "auto_fix", "confidence": 0.8},
+    ]
+    flags = [{"doc_section_id": "c", "correction_mode": "human_review", "confidence": 0.5}]
+    assert should_auto_merge(high, [], True) is True
+    assert should_auto_merge(high, [], False) is False
+    assert should_auto_merge(mixed, [], True) is False
+    assert should_auto_merge(high, flags, True) is False
+    assert should_auto_merge([], [], True) is False

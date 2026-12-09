@@ -44,6 +44,11 @@ AUTO_MERGE_HIGH_CONFIDENCE = _get_env(
     "INPUT_AUTO_MERGE_HIGH_CONFIDENCE", "AUTO_MERGE_HIGH_CONFIDENCE", default="false"
 ).lower() == "true"
 
+# Merge method for auto-merge: squash | merge | rebase
+MERGE_METHOD = _get_env("INPUT_MERGE_METHOD", "MERGE_METHOD", default="squash").lower()
+if MERGE_METHOD not in ("squash", "merge", "rebase"):
+    MERGE_METHOD = "squash"
+
 # ChromaDB persistence directory for the code-to-docs link graph
 CHROMA_PERSIST_DIR = _get_env("CHROMA_PERSIST_DIR", default=".chroma")
 

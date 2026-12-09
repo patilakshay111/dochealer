@@ -16,6 +16,9 @@ fi
 if [ -n "$INPUT_AUTO_MERGE_HIGH_CONFIDENCE" ]; then
   export AUTO_MERGE_HIGH_CONFIDENCE="$INPUT_AUTO_MERGE_HIGH_CONFIDENCE"
 fi
+if [ -n "$INPUT_MERGE_METHOD" ]; then
+  export MERGE_METHOD="$INPUT_MERGE_METHOD"
+fi
 
 # Docker actions: user repo is at $GITHUB_WORKSPACE, action code is where this script lives
 ACTION_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -45,6 +48,12 @@ if [ -n "$INPUT_PR_BASE" ]; then
 fi
 if [ -n "$INPUT_PR_BRANCH" ]; then
   EXTRA_ARGS="$EXTRA_ARGS --pr-branch $INPUT_PR_BRANCH"
+fi
+if [ "${INPUT_AUTO_MERGE_HIGH_CONFIDENCE:-false}" = "true" ]; then
+  EXTRA_ARGS="$EXTRA_ARGS --auto-merge"
+fi
+if [ -n "$INPUT_MERGE_METHOD" ]; then
+  EXTRA_ARGS="$EXTRA_ARGS --merge-method $INPUT_MERGE_METHOD"
 fi
 # shellcheck disable=SC2086
 exec python "$ACTION_DIR/main.py" --repo "$REPO_ARG" --docs "$DOCS_ARG" --apply --json-out /tmp/heal-summary.json $EXTRA_ARGS
