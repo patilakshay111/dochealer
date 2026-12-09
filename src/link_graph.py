@@ -23,7 +23,12 @@ class LinkGraph:
     def __init__(self, persist_dir: str = CHROMA_PERSIST_DIR):
         self.persist_dir = persist_dir
         Path(persist_dir).mkdir(parents=True, exist_ok=True)
-        self.client = chromadb.PersistentClient(path=persist_dir)
+        try:
+            from chromadb.config import Settings
+            self.client = chromadb.PersistentClient(
+                path=persist_dir, settings=Settings(anonymized_telemetry=False))
+        except Exception:
+            self.client = chromadb.PersistentClient(path=persist_dir)
         self.doc_collection = self.client.get_or_create_collection(name="doc_sections")
         self.code_collection = self.client.get_or_create_collection(name="code_chunks")
         self.links_file = Path(persist_dir) / "links.json"
