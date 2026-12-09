@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 160" role="img" aria-label="DocHealer horizontal lockup">
+  <defs>
+    <linearGradient id="bgh" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2563EB"/>
+      <stop offset="1" stop-color="#1E40AF"/>
+    </linearGradient>
+    <linearGradient id="crossh" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#34D399"/>
+      <stop offset="1" stop-color="#059669"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="144" height="144" rx="34" fill="url(#bgh)"/>
+  <path d="M52 40 h38 l22 22 v58 a8 8 0 0 1 -8 8 H52 a8 8 0 0 1 -8 -8 V48 a8 8 0 0 1 8 -8 Z" fill="#fff"/>
+  <path d="M90 40 v22 h22" fill="#DBEAFE"/>
+  <circle cx="104" cy="104" r="20" fill="url(#crossh)" stroke="#fff" stroke-width="5"/>
+  <path d="M104 93 v22 M93 104 h22" stroke="#fff" stroke-width="9" stroke-linecap="round"/>
+  <text x="172" y="92" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="52" font-weight="800" fill="#111827">DocHealer</text>
+  <text x="174" y="122" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="20" font-weight="600" fill="#059669">SELF-HEALING DOCS</text>
+</svg>

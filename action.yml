@@ -1,5 +1,5 @@
-name: 'Self-Healing Technical Documentation'
-description: 'Detects stale documentation from code changes and auto-generates PRs with fixes'
+name: 'DocHealer'
+description: 'DocHealer — self-healing docs for code changes. Detects stale sections, proposes targeted fixes, opens PRs, comments results, auto-merges when CI is green.'
 author: 'Akshay Patil'
 branding:
   icon: 'file-text'

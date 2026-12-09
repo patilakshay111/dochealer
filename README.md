@@ -1,7 +1,7 @@
-# Self-Healing Technical Documentation
+# <img src="assets/logo.svg" width="48" align="left" alt="DocHealer logo"> DocHealer
 
 [![GitHub release](https://img.shields.io/github/release/patilakshay111/Project-self-healing-docs-with-PR.svg?label=Latest)](https://github.com/patilakshay111/Project-self-healing-docs-with-PR/releases/latest)
-[![GitHub Marketplace](https://img.shields.io/badge/Marketplace-Self--Healing%20Docs-blue?logo=github)](https://github.com/marketplace)
+[![GitHub Marketplace](https://img.shields.io/badge/Marketplace-DocHealer-blue?logo=github)](https://github.com/marketplace/actions/dochealer)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue?logo=python)](https://www.python.org/)
 [![OpenAI](https://img.shields.io/badge/OpenAI-GPT--4o--mini-green?logo=openai)](https://platform.openai.com/)
@@ -9,7 +9,9 @@
 [![GitHub Actions](https://img.shields.io/badge/CI-GitHub%20Actions-gray?logo=github-actions)](https://github.com/features/actions)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
-A GitHub Action that monitors a codebase, detects when code changes make documentation inaccurate, identifies the specific stale sections, and either auto-generates a PR with corrected docs or flags the discrepancies for human review. Installable from GitHub Marketplace.
+**DocHealer keeps docs fresh on every PR.** It maps docs to code, detects meaningful diffs, asks an LLM if each section went stale, rewrites only the stale parts, validates with a second pass, then opens a fix PR, comments the report, and auto-merges pure high-confidence batches once CI is green.
+
+> Short description (Marketplace): **DocHealer — self-healing docs for code changes. Stale-section detection, targeted LLM fixes, fix PRs, PR comments, CI-gated auto-merge.**
 
 ## What It Does
 
@@ -36,29 +38,43 @@ This project lives inside a CI/CD pipeline. It solves a universal engineering pa
 | CI/CD | GitHub Actions | Native integration, free tier |
 | Containerization | Docker | Reproducible runs |
 
+## Brand
+
+| Asset | File | Use |
+|---|---|---|
+| Primary mark | `assets/logo.svg` | README, docs, social |
+| Horizontal lockup | `assets/logo-horizontal.svg` | Marketplace header, blog |
+| Favicon | `assets/favicon.svg` | Docs site, Streamlit |
+
+Concept: white doc page (truth) + emerald healing cross (fix) + pulse-check line (verify) on DocHealer blue (`#2563EB → #1E40AF`, accent `#10B981`). Rounded square = app icon, GitHub badge, Docker layer.
+
 ## Project Structure
 
 ```
-self_healing_docs_project/
+.
 ├── .env.example              # Template for API keys
-├── .gitignore                # Ignore .env, __pycache__, .chroma/
-├── requirements.txt          # pip dependencies
-├── config.py                 # Business/config settings
-├── main.py                   # Core pipeline orchestration
-├── streamlit_app.py          # Streamlit UI for local demo
-├── Dockerfile                # Container for GitHub Action
-├── action.yml                # GitHub Action definition
-├── README.md                 # This file
-├── docs/                     # Sample documentation
-│   └── api.md
+├── .gitignore
+├── requirements.txt
+├── config.py                 # Env + INPUT_* + thresholds + merge method
+├── main.py                   # Parse → link → detect → repair → PR/comment/merge
+├── streamlit_app.py          # Local demo UI
+├── Dockerfile / entrypoint.sh# Container for GitHub Action (workspace-aware)
+├── action.yml                # DocHealer Marketplace definition
+├── assets/                   # logo.svg, logo-horizontal.svg, favicon.svg
+├── README.md
+├── docs/
+│   ├── api.md                # Sample docs
+│   └── BRANCH_PROTECTION.md  # Required-checks setup for safe auto-merge
 ├── src/
 │   ├── parser.py             # Codebase parser (semantic chunks)
-│   ├── doc_parser.py         # Documentation parser (sections by heading)
+│   ├── doc_parser.py         # Docs parser (sections by heading)
 │   ├── link_graph.py         # Code-to-docs link graph (ChromaDB)
-│   ├── change_detector.py    # Git diff parsing and change detection
-│   └── repair_engine.py      # LLM-based staleness check and correction
+│   ├── change_detector.py    # Git diff + meaningful-change filter
+│   ├── repair_engine.py      # LLM staleness check + correction + gate
+│   └── pr_manager.py         # Branch/push/PR/comment/CI-gated auto-merge
 └── .github/workflows/
-    └── doc-healer.yml        # GitHub Actions workflow
+    ├── doc-healer.yml        # PR detect + comment (skips docs/auto-fix-*)
+    └── ci.yml                # Required `tests` job (pytest + smoke)
 ```
 
 ## Setup
@@ -66,8 +82,10 @@ self_healing_docs_project/
 ### 1. Clone and install
 
 ```bash
-git init
+git clone https://github.com/patilakshay111/Project-self-healing-docs-with-PR.git
+cd Project-self-healing-docs-with-PR
 pip install -r requirements.txt
+pip install pytest
 ```
 
 ### 2. Configure environment
@@ -90,7 +108,9 @@ AUTO_MERGE_HIGH_CONFIDENCE=false
 ### 3. Run locally
 
 ```bash
-python main.py
+python -m pytest tests/ -v
+python main.py --repo . --docs docs --json-out heal-summary.json
+python main.py --repo . --docs docs --apply --create-pr --comment-on-pr --auto-merge --merge-method squash --required-checks tests --wait-for-checks 300
 ```
 
 Or run the Streamlit UI:
@@ -127,13 +147,17 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Self-Healing Docs
-        uses: patilakshay111/Project-self-healing-docs-with-PR@v0.1
+      - name: DocHealer
+        uses: patilakshay111/Project-self-healing-docs-with-PR@v0.2
         with:
           openai_api_key: ${{ secrets.OPENAI_API_KEY }}
-          slack_webhook_url: ${{ secrets.SLACK_WEBHOOK_URL }}
           confidence_threshold: '0.75'
+          create_pr: 'true'
+          comment_on_pr: 'true'
           auto_merge_high_confidence: 'false'
+          merge_method: 'squash'
+          required_checks: 'tests'
+          wait_for_checks_timeout: '300'
 ```
 
 Replace `patilakshay111/Project-self-healing-docs-with-PR` with your fork if you forked the repo.
@@ -148,23 +172,26 @@ Add these in your repository **Settings → Secrets and variables → Actions**:
 | `SLACK_WEBHOOK_URL` | No | Slack webhook URL for alerts |
 | `GITHUB_TOKEN` | No | Auto-provided by GitHub (`${{ secrets.GITHUB_TOKEN }}`) |
 
-#### How to Publish to the GitHub Actions Marketplace
+#### Publish to GitHub Marketplace (DocHealer)
 
-1. Make this repository **public** (Settings → General → Danger Zone → Change repository visibility)
-2. Push a release tag (see below)
-3. GitHub automatically indexes public repos with a valid `action.yml` — your action will appear on [GitHub Marketplace](https://github.com/marketplace)
+Marketplace listing is created from a GitHub Release — it cannot be fully automated via API:
 
-#### Create and Push the v0.1 Tag
-
+1. Make the repo **public**
+2. Check `action.yml` is at repo root with `name: DocHealer` (done)
+3. Create release `v0.2`:
 ```bash
-git tag -a v0.1 -m "Release v0.1: initial public version"
-git push origin v0.1
+git tag -a v0.2 -m "DocHealer: logo, CI-gated auto-merge, required checks"
+git push origin v0.2
+gh release create v0.2 --title "DocHealer v0.2" --notes "Self-healing docs: stale detection, fix PRs, PR comments, CI-gated auto-merge. See README."
 ```
+4. Open the release page → check **Publish this Action to the Marketplace** → Category: **Utilities** (secondary: Code review) → Publish
+5. Marketplace short description to paste:
+> **DocHealer — self-healing docs for code changes. Stale-section detection, targeted LLM fixes, fix PRs, PR comments, CI-gated auto-merge.**
 
-Users can now install your action with:
+Users install with:
 
 ```yaml
-- uses: patilakshay111/Project-self-healing-docs-with-PR@v0.1
+- uses: patilakshay111/Project-self-healing-docs-with-PR@v0.2
 ```
 
 ## Sample Documentation

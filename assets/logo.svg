@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="DocHealer logo">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2563EB"/>
+      <stop offset="1" stop-color="#1E40AF"/>
+    </linearGradient>
+    <linearGradient id="cross" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#34D399"/>
+      <stop offset="1" stop-color="#059669"/>
+    </linearGradient>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bg)"/>
+  <!-- document -->
+  <path d="M168 104 h128 l72 72 v196 a24 24 0 0 1 -24 24 H168 a24 24 0 0 1 -24 -24 V128 a24 24 0 0 1 24 -24 Z" fill="#FFFFFF"/>
+  <path d="M296 104 v72 h72" fill="#DBEAFE"/>
+  <path d="M296 104 v24 a48 48 0 0 0 48 48 h24 Z" fill="#93C5FD"/>
+  <!-- text lines -->
+  <rect x="176" y="216" width="120" height="14" rx="7" fill="#BFDBFE"/>
+  <rect x="176" y="242" width="160" height="14" rx="7" fill="#DBEAFE"/>
+  <rect x="176" y="268" width="96" height="14" rx="7" fill="#DBEAFE"/>
+  <!-- healing cross badge -->
+  <circle cx="328" cy="320" r="64" fill="url(#cross)" stroke="#FFFFFF" stroke-width="12"/>
+  <path d="M328 286 v68 M294 320 h68" stroke="#FFFFFF" stroke-width="26" stroke-linecap="round"/>
+  <!-- pulse / check -->
+  <path d="M176 348 l32 -32 24 24 40 -56 28 36 36 -24" fill="none" stroke="#10B981" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
