@@ -25,6 +25,9 @@ fi
 if [ -n "$INPUT_WAIT_FOR_CHECKS_TIMEOUT" ]; then
   export WAIT_FOR_CHECKS_TIMEOUT="$INPUT_WAIT_FOR_CHECKS_TIMEOUT"
 fi
+if [ -n "$INPUT_LOG_LEVEL" ]; then
+  export LOG_LEVEL="$INPUT_LOG_LEVEL"
+fi
 if [ -n "$INPUT_LLM_PROVIDER" ]; then
   export LLM_PROVIDER="$INPUT_LLM_PROVIDER"
 fi
@@ -75,6 +78,9 @@ if [ -n "$INPUT_REQUIRED_CHECKS" ]; then
 fi
 if [ -n "$INPUT_WAIT_FOR_CHECKS_TIMEOUT" ]; then
   EXTRA_ARGS="$EXTRA_ARGS --wait-for-checks $INPUT_WAIT_FOR_CHECKS_TIMEOUT"
+fi
+if [ -n "$INPUT_LOG_LEVEL" ]; then
+  EXTRA_ARGS="$EXTRA_ARGS --log-level $INPUT_LOG_LEVEL"
 fi
 # shellcheck disable=SC2086
 exec python "$ACTION_DIR/main.py" --repo "$REPO_ARG" --docs "$DOCS_ARG" --apply --json-out /tmp/heal-summary.json $EXTRA_ARGS

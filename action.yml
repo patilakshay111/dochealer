@@ -68,6 +68,10 @@ inputs:
     description: 'Seconds to wait for pending checks before auto-merge fallback (default: 0)'
     required: false
     default: '0'
+  log_level:
+    description: 'Log verbosity: DEBUG | INFO | WARNING | ERROR (default: INFO)'
+    required: false
+    default: 'INFO'
 outputs:
   stale_sections_found:
     description: 'Number of stale doc sections detected'

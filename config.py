@@ -1,9 +1,14 @@
-# Load configuration from environment variables for the self-healing docs project
+# Load configuration from environment variables for the DocHealer project
 import os
 from typing import Dict
 from dotenv import load_dotenv
 
 load_dotenv()
+
+# Quiet noisy libraries before they initialise
+os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
+os.environ.setdefault("CHROMA_TELEMETRY_ENABLED", "False")
+os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
 
 def _get_env(*names: str, default: str = "") -> str:
@@ -123,3 +128,9 @@ MAX_CHUNK_CHARS = int(_get_env("MAX_CHUNK_CHARS", default="2000") or "2000")
 
 # Similarity threshold for linking doc sections to code chunks via embeddings
 SIMILARITY_THRESHOLD = 0.35
+
+# Logging: LOG_LEVEL=DEBUG|INFO|WARNING|ERROR, LOG_FILE optional path
+LOG_LEVEL = _get_env("INPUT_LOG_LEVEL", "LOG_LEVEL", default="INFO").upper()
+if LOG_LEVEL not in ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"):
+    LOG_LEVEL = "INFO"
+LOG_FILE = _get_env("INPUT_LOG_FILE", "LOG_FILE", default="")

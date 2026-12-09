@@ -1,6 +1,7 @@
-# main.py: core orchestration for the self-healing docs pipeline
+# main.py: core orchestration for the DocHealer pipeline
 import argparse
 import json
+import logging
 import os
 import sys
 from pathlib import Path
@@ -10,7 +11,10 @@ from dotenv import load_dotenv
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 
-from config import GITHUB_TOKEN, SLACK_WEBHOOK_URL, AUTO_MERGE_HIGH_CONFIDENCE, CONFIDENCE_THRESHOLD, MERGE_METHOD, REQUIRED_CHECKS, WAIT_FOR_CHECKS_TIMEOUT, resolve_llm
+from config import GITHUB_TOKEN, SLACK_WEBHOOK_URL, AUTO_MERGE_HIGH_CONFIDENCE, CONFIDENCE_THRESHOLD, MERGE_METHOD, REQUIRED_CHECKS, WAIT_FOR_CHECKS_TIMEOUT, LOG_LEVEL, LOG_FILE, resolve_llm
+from logutil import setup_logging, get_logger
+
+log = get_logger("pipeline")
 from parser import CodeParser, CodeChunk
 from doc_parser import DocParser, DocSection
 from link_graph import LinkGraph
@@ -43,39 +47,40 @@ def run_pipeline(repo_path: str = ".", docs_path: str = "docs",
                  persist_dir: str = ".chroma") -> Dict:
     # Run the full self-healing docs pipeline: parse, link, detect, repair
     docs_path = resolve_docs_path(repo_path, docs_path)
-    print("[1/5] Parsing codebase into semantic chunks...")
+    log.info("[1/5] Parsing codebase into semantic chunks...")
     code_parser = CodeParser(repo_path)
     chunks = code_parser.parse_codebase()
-    print(f"    Found {len(chunks)} code chunks")
+    log.info("Found %d code chunks", len(chunks))
 
-    print("[2/5] Parsing documentation into sections...")
+    log.info("[2/5] Parsing documentation into sections...")
     doc_parser = DocParser(docs_path)
     sections = doc_parser.parse_docs()
-    print(f"    Found {len(sections)} doc sections")
+    log.info("Found %d doc sections", len(sections))
 
-    print("[3/5] Building code-to-docs link graph...")
+    log.info("[3/5] Building code-to-docs link graph...")
     link_graph = LinkGraph(persist_dir=persist_dir)
     links = link_graph.build(chunks, sections)
-    print(f"    Created {len(links)} links")
+    log.info("Created %d links", len(links))
 
-    print("[4/5] Detecting code changes from git diff...")
+    log.info("[4/5] Detecting code changes from git diff...")
     detector = ChangeDetector(repo_path)
     changes = detector.detect_changes(base_ref=base_ref, target_ref=target_ref, chunks=chunks)
-    print(f"    Found {len(changes)} meaningful changes")
+    log.info("Found %d meaningful changes", len(changes))
 
-    print("[5/5] Checking staleness and generating corrections...")
+    log.info("[5/5] Checking staleness and generating corrections...")
     all_corrections: List[Correction] = []
     all_flags: List[Correction] = []
 
     if not changes:
-        print("    No meaningful changes, skipping LLM checks.")
+        log.info("No meaningful changes, skipping LLM checks.")
     elif not any(link_graph.find_affected_docs(c.affected_chunks or [c.file_path]) for c in changes):
-        print("    Changes do not map to any documented code, skipping LLM checks.")
+        log.info("Changes do not map to any documented code, skipping LLM checks.")
     else:
         try:
             repair_engine = RepairEngine()
+            log.info("Repair engine ready (provider=%s model=%s)", repair_engine.provider, repair_engine.model)
         except Exception as e:
-            print(f"    Repair engine unavailable: {e}")
+            log.warning("Repair engine unavailable: %s", e)
             repair_engine = None
         if repair_engine is not None:
             for change in changes:
@@ -94,10 +99,10 @@ def run_pipeline(repo_path: str = ".", docs_path: str = "docs",
                         change.new_code or "",
                     )
                 except RuntimeError as e:
-                    print(f"    Skipping LLM repair: {e}")
+                    log.warning("Skipping LLM repair: %s", e)
                     break
                 except Exception as e:
-                    print(f"    Repair failed for {change.file_path}: {e}")
+                    log.warning("Repair failed for %s: %s", change.file_path, e)
                     continue
                 for c in corrections:
                     if c.correction_mode == "human_review":
@@ -151,7 +156,7 @@ def apply_corrections(repo_path: str, docs_path: str, corrections: List[Correcti
             except Exception:
                 continue
         if not written:
-            print(f"    WARNING: could not apply {correction.doc_section_id} (file not found)")
+            log.warning("Could not apply %s (file not found)", correction.doc_section_id)
     return updated
 
 
@@ -174,7 +179,7 @@ def write_github_outputs(corrections: List[Correction], flags: List[Correction],
                 f.write(f"pr_url={pr_url}\n")
             f.write(f"pr_merged={'true' if pr_merged else 'false'}\n")
     except Exception as e:
-        print(f"    WARNING: could not write GITHUB_OUTPUT: {e}")
+        log.warning("Could not write GITHUB_OUTPUT: %s", e)
 
 
 def notify_slack(summary: str) -> None:
@@ -184,25 +189,21 @@ def notify_slack(summary: str) -> None:
         import requests
         requests.post(SLACK_WEBHOOK_URL, json={"text": summary}, timeout=10)
     except Exception as e:
-        print(f"    WARNING: Slack notify failed: {e}")
+        log.warning("Slack notify failed: %s", e)
 
 
 def print_results(results: Dict) -> None:
-    # Print a summary of the pipeline results
-    print("\n=== Self-Healing Docs Results ===")
-    print(f"Code chunks: {len(results['chunks'])}")
-    print(f"Doc sections: {len(results['sections'])}")
-    print(f"Links: {len(results['links'])}")
-    print(f"Changes: {len(results['changes'])}")
-    print(f"Corrections (auto-fix): {len(results['corrections'])}")
-    print(f"Flags (human review): {len(results.get('flags', []))}")
+    # Summary of the pipeline results (always INFO so it lands in the log file too)
+    log.info("=== DocHealer Results ===")
+    log.info("Code chunks: %d | Doc sections: %d | Links: %d | Changes: %d | Corrections: %d | Review flags: %d",
+             len(results['chunks']), len(results['sections']), len(results['links']),
+             len(results['changes']), len(results['corrections']), len(results.get('flags', [])))
 
     for correction in results["corrections"]:
-        print(f"\n  Correction: {correction.doc_section_id}")
-        print(f"    Mode: {correction.correction_mode}")
-        print(f"    Confidence: {correction.confidence:.2f}")
+        log.info("Correction: %s | mode=%s confidence=%.2f",
+                 correction.doc_section_id, correction.correction_mode, correction.confidence)
     for flag in results.get("flags", []):
-        print(f"\n  Needs review: {flag.doc_section_id} (confidence {flag.confidence:.2f})")
+        log.info("Needs review: %s (confidence %.2f)", flag.doc_section_id, flag.confidence)
 
 
 def parse_args() -> argparse.Namespace:
@@ -227,29 +228,35 @@ def parse_args() -> argparse.Namespace:
                    help="Comma-separated check names that must be green (default: all checks)")
     p.add_argument("--wait-for-checks", type=int, default=int(os.getenv("WAIT_FOR_CHECKS_TIMEOUT", "0") or "0"),
                    help="Seconds to wait for pending checks before auto-merge fallback (default: 0)")
+    p.add_argument("--log-level", default=os.getenv("LOG_LEVEL", "INFO"),
+                   choices=["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
+                   help="Log verbosity (default: INFO, env LOG_LEVEL)")
+    p.add_argument("--log-file", default=os.getenv("LOG_FILE", ""),
+                   help="Also write logs to this file (env LOG_FILE)")
     return p.parse_args()
 
 
 if __name__ == "__main__":
     load_dotenv()
     args = parse_args()
+    setup_logging(args.log_level or LOG_LEVEL, args.log_file or LOG_FILE)
 
     llm = resolve_llm()
     if llm["provider"] == "none":
         # Still allow parse/link/detect smoke runs; LLM step will be skipped
-        print("WARNING: No LLM credentials (OPENAI_API_KEY or GITHUB_TOKEN). LLM repair step will be skipped.")
+        log.warning("No LLM credentials (OPENAI_API_KEY or GITHUB_TOKEN). LLM repair step will be skipped.")
     else:
-        print(f"LLM provider: {llm['provider']} (model={llm['model']}, via {llm['source']})")
+        log.info("LLM provider: %s (model=%s, via %s)", llm["provider"], llm["model"], llm["source"])
 
     # In CI, prefer PR-aware diff refs when they exist
     base_ref, target_ref = args.base, args.target
     try:
         auto_base, auto_target = resolve_diff_refs(args.repo, args.base, args.target)
         if auto_base != args.base or auto_target != args.target:
-            print(f"Using CI diff refs: base={auto_base} target={auto_target}")
+            log.info("Using CI diff refs: base=%s target=%s", auto_base, auto_target)
         base_ref, target_ref = auto_base, auto_target
     except Exception as e:
-        print(f"WARNING: diff-ref auto-detect failed, using --base/--target: {e}")
+        log.warning("Diff-ref auto-detect failed, using --base/--target: %s", e)
 
     results = run_pipeline(
         repo_path=args.repo,
@@ -273,17 +280,17 @@ if __name__ == "__main__":
 
     if args.apply and results["corrections"]:
         updated = apply_corrections(args.repo, args.docs, results["corrections"])
-        print(f"\nApplied {len(updated)} file updates: {updated}")
-        notify_slack(f"Self-healing docs: applied {len(updated)} corrections ({len(results['corrections'])} auto-fix, {len(results.get('flags', []))} need review).")
+        log.info("Applied %d file updates: %s", len(updated), updated)
+        notify_slack(f"DocHealer: applied {len(updated)} corrections ({len(results['corrections'])} auto-fix, {len(results.get('flags', []))} need review).")
 
     # Fix-PR flow: commit pushed files and open/update a PR
     if args.create_pr and updated:
         repository = ctx.get("repository") or os.getenv("INPUT_REPOSITORY", "")
         token = GITHUB_TOKEN
         if not repository:
-            print("WARNING: --create-pr skipped: GITHUB_REPOSITORY not set.")
+            log.warning("--create-pr skipped: GITHUB_REPOSITORY not set.")
         elif not token:
-            print("WARNING: --create-pr skipped: GITHUB_TOKEN not set (committed locally only).")
+            log.warning("--create-pr skipped: GITHUB_TOKEN not set (committed locally only).")
         else:
             base_branch = args.pr_base or ctx.get("base_ref") or "main"
             short_sha = (ctx.get("sha") or "local")[:7]
@@ -292,7 +299,7 @@ if __name__ == "__main__":
                 args.repo, head_branch, updated,
                 f"{args.pr_title} ({len(updated)} files)", token, repository,
             )
-            print(f"Git publish: {msg} (branch={head_branch})")
+            log.info("Git publish: %s (branch=%s)", msg, head_branch)
             if ok or "nothing to commit" not in msg:
                 try:
                     body = build_summary_body(results, updated_files=updated)
@@ -301,25 +308,25 @@ if __name__ == "__main__":
                         args.pr_title, body, draft=args.pr_draft,
                     )
                     pr_created = True
-                    print(f"Fix PR {'created' if is_new else 'updated'}: {pr_url}")
-                    notify_slack(f"Self-healing docs fix PR: {pr_url}")
+                    log.info("Fix PR %s: %s", 'created' if is_new else 'updated', pr_url)
+                    notify_slack(f"DocHealer fix PR: {pr_url}")
                     # Auto-merge gate: only pure auto_fix_high batches, never drafts, only when CI green
                     if args.pr_draft:
-                        print("Auto-merge skipped: PR is draft.")
+                        log.info("Auto-merge skipped: PR is draft.")
                     elif should_auto_merge(results["corrections"], results.get("flags", []), auto_merge_enabled):
                         if required_checks:
-                            print(f"Required checks: {', '.join(required_checks)} (wait {wait_seconds}s)")
+                            log.info("Required checks: %s (wait %ss)", ', '.join(required_checks), wait_seconds)
                         merged, merge_msg = try_auto_merge(repository, token, pr_number, merge_method,
                                                            required_checks=required_checks,
                                                            wait_seconds=wait_seconds)
                         pr_merged = bool(merged)
-                        print(f"Auto-merge: {merge_msg}")
+                        log.info("Auto-merge: %s", merge_msg)
                         if pr_merged:
-                            notify_slack(f"Self-healing docs auto-merged: {pr_url} ({merge_msg})")
+                            notify_slack(f"DocHealer auto-merged: {pr_url} ({merge_msg})")
                     elif auto_merge_enabled:
-                        print("Auto-merge skipped: batch is not pure auto_fix_high (has human_review/low-confidence items).")
+                        log.info("Auto-merge skipped: batch is not pure auto_fix_high (has human_review/low-confidence items).")
                 except Exception as e:
-                    print(f"WARNING: fix PR creation failed: {e}")
+                    log.warning("Fix PR creation failed: %s", e)
 
     # Detect-only comment flow: post summary on the triggering PR, no branch
     if args.comment_on_pr and not args.create_pr:
@@ -327,14 +334,14 @@ if __name__ == "__main__":
         token = GITHUB_TOKEN
         pr_no = ctx.get("pr_number")
         if not repository or not token or not pr_no:
-            print("WARNING: --comment-on-pr skipped: need GITHUB_REPOSITORY + GITHUB_TOKEN + PR event.")
+            log.warning("--comment-on-pr skipped: need GITHUB_REPOSITORY + GITHUB_TOKEN + PR event.")
         else:
             try:
                 body = build_summary_body(results, updated_files=updated or None)
                 post_comment_on_pr(repository, token, int(pr_no), body)
-                print(f"Posted summary comment on PR #{pr_no}")
+                log.info("Posted summary comment on PR #%s", pr_no)
             except Exception as e:
-                print(f"WARNING: PR comment failed: {e}")
+                log.warning("PR comment failed: %s", e)
 
     write_github_outputs(results["corrections"], results.get("flags", []), pr_created,
                          pr_number=pr_number, pr_url=pr_url, pr_merged=pr_merged)
@@ -364,5 +371,6 @@ if __name__ == "__main__":
                 "required_checks": required_checks,
             }
             Path(args.json_out).write_text(json.dumps(summary, indent=2), encoding="utf-8")
+            log.info("Wrote summary JSON to %s", args.json_out)
         except Exception as e:
-            print(f"WARNING: could not write json-out: {e}")
+            log.warning("Could not write json-out: %s", e)
